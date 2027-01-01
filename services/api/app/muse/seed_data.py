@@ -8,6 +8,7 @@ rows that already exist with the same source/external IDs.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,7 +17,7 @@ from app.models import Article, ArticleVersion, Ticket
 from app.muse import articles as articles_mod
 from app.muse import tickets as tickets_mod
 
-DEMO_ARTICLES = [
+DEMO_ARTICLES: list[dict[str, Any]] = [
     {
         "source_id": "shipping-window",
         "title": "Shipping windows",
@@ -81,6 +82,31 @@ DEMO_ARTICLES = [
         ),
         "valid_from": "2025-01-01T00:00:00Z",
         "valid_to": "2025-12-31T00:00:00Z",
+    },
+    {
+        "source_id": "shipping-express",
+        "title": "Express shipping",
+        "body": (
+            "# Express shipping\n\n"
+            "Express courier collection happens within one business day from payment "
+            "confirmation.\n\n"
+            "For standard dispatch shipping questions before noon, express dispatch takes one "
+            "business day, overriding the standard schedule."
+        ),
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_to": "2027-01-01T00:00:00Z",
+    },
+    {
+        "source_id": "billing-adjustments",
+        "groups": ["billing"],
+        "title": "Billing adjustments (restricted)",
+        "body": (
+            "# Billing adjustments\n\n"
+            "Billing adjustments and billing refunds are reviewed by the billing team. "
+            "A billing adjustment takes three business days after approval."
+        ),
+        "valid_from": "2026-01-01T00:00:00Z",
+        "valid_to": "2027-01-01T00:00:00Z",
     },
     {
         "source_id": "billing-cycles",
@@ -216,7 +242,7 @@ def seed_workspace_content(db: Session, workspace_id: str, actor_user_id: str) -
             version_no=1,
             body_text=articles_mod.sanitize_body(spec["body"]),
             checksum=articles_mod.checksum_text(articles_mod.sanitize_body(spec["body"])),
-            group_ids=["support"],
+            group_ids=list(spec.get("groups", ["support"])),
             valid_from=_parse(spec["valid_from"]),
             valid_to=_parse(spec["valid_to"]),
             status="published",
