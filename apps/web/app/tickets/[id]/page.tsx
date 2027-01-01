@@ -8,6 +8,8 @@ import {
   ApiRequestError,
   apiFetch,
   apiJson,
+  csrfToken,
+  type DraftSummary,
   type RetrievalRun,
   type TicketSummary,
 } from '@/lib/api';
@@ -34,6 +36,43 @@ export default function TicketPage() {
   const [run, setRun] = useState<RetrievalRun | null>(null);
   const [retrievalError, setRetrievalError] = useState('');
   const [retrieving, setRetrieving] = useState(false);
+  const [draft, setDraft] = useState<DraftSummary | null>(null);
+  const [draftError, setDraftError] = useState('');
+  const [draftBusy, setDraftBusy] = useState(false);
+
+  async function onGenerate() {
+    setDraftBusy(true);
+    setDraftError('');
+    try {
+      const started = await apiFetch<{ draft_id: string }>(`/api/v1/tickets/${id}/drafts`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken(),
+          'Idempotency-Key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({ mode }),
+      });
+      let current: DraftSummary | null = null;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        current = await apiFetch<DraftSummary>(`/api/v1/drafts/${started.draft_id}`);
+        if (current.status !== 'generating') break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      setDraft(current);
+      if (current?.status === 'generating') {
+        setDraftError('Draft is still generating. Use “Check again” below in a moment.');
+      }
+    } catch (err) {
+      setDraftError(
+        err instanceof ApiRequestError && err.status === 403
+          ? 'Your role cannot generate drafts. Sign in as an operator or owner.'
+          : 'Draft generation could not start. Please retry.',
+      );
+    } finally {
+      setDraftBusy(false);
+    }
+  }
 
   async function onRetrieve() {
     setRetrieving(true);
@@ -156,7 +195,50 @@ export default function TicketPage() {
 
       <section className="card" aria-labelledby="draft-heading">
         <h2 id="draft-heading">Draft</h2>
-        <div className="notice">Draft generation arrives in Phase 3. This ticket is preserved for manual handling meanwhile — nothing is sent automatically.</div>
+        <p className="muted small">
+          Drafts are proposals for a human. Citation checks verify wording overlap — they do not
+          prove a claim true. Nothing is sent to the customer.
+        </p>
+        <button type="button" onClick={() => void onGenerate()} disabled={draftBusy}>
+          {draftBusy ? 'Generating…' : draft ? 'Generate a new draft' : 'Generate draft'}
+        </button>
+        {draftError ? <div className="alert" role="alert" style={{ marginTop: '1rem' }}>{draftError}</div> : null}
+        {draft?.status === 'generating' ? <p className="muted" style={{ marginTop: '1rem' }}>Still generating…</p> : null}
+        {draft && draft.status === 'escalated' ? (
+          <div className="alert" role="alert" style={{ marginTop: '1rem' }}>
+            Escalated ({draft.reason_code}): {draft.reason} This ticket needs a person — no draft was promised to the customer.
+          </div>
+        ) : null}
+        {draft && draft.reply ? (
+          <>
+            <p style={{ marginTop: '1rem' }}>
+              <span className="pill pill-ok">{draft.status}</span>{' '}
+              {draft.fixture_label ? <span className="pill pill-warn">Fixture output — workflow test only</span> : null}{' '}
+              <span className="muted small">model {draft.model} · ${(draft.cost_usd).toFixed(4)} · {draft.latency_ms} ms</span>
+            </p>
+            <p style={{ whiteSpace: 'pre-wrap' }}>{draft.reply}</p>
+            <h3>Claims and citations</h3>
+            <ul>
+              {draft.claims.map((claim, index) => (
+                <li key={index}>
+                  {claim.text}
+                  <ul>
+                    {claim.chunk_ids.map((anchor) => {
+                      const source = draft.evidence.find((e) => e.anchor === anchor);
+                      return (
+                        <li key={anchor}>
+                          <code>{anchor}</code>
+                          {source ? <span className="muted small"> — {source.text}</span> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">Review and copy controls arrive in Phase 4.</p>
+          </>
+        ) : null}
       </section>
 
       <section className="card" aria-labelledby="versions-heading">

@@ -154,6 +154,28 @@ export interface RetrievalRun {
   }[];
 }
 
+export interface DraftSummary {
+  id: string;
+  ticket_id: string;
+  ticket_version_id: string;
+  retrieval_run_id: string | null;
+  status: string;
+  decision: string;
+  topic: string;
+  reply: string | null;
+  claims: { text: string; chunk_ids: string[] }[];
+  reason_code: string;
+  reason: string;
+  stale: boolean;
+  evidence: { anchor: string; text: string; source_id: string }[];
+  fixture_label: boolean;
+  model: string;
+  provider: string;
+  cost_usd: number;
+  latency_ms: number;
+  revision: number;
+}
+
 export interface SessionPayload {
   user: { id: string; email: string; display_name: string };
   active_workspace_id: string | null;
