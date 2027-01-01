@@ -74,6 +74,23 @@ export default function KnowledgePage() {
     }
   }
 
+  async function onRetire(article: ArticleSummary) {
+    setBusy(true);
+    setNotice('');
+    try {
+      await apiFetch(`/api/v1/articles/${article.id}/retire`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'If-Match': String(article.revision) },
+      });
+      setNotice(`Retired ${article.source_id}. Its text no longer supports new drafts.`);
+      await load();
+    } catch (err) {
+      setError(friendlyError(err, 'Could not retire the article. Reload and retry.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onPublish(article: ArticleSummary, versionId: string) {
     setBusy(true);
     setNotice('');
@@ -134,7 +151,7 @@ export default function KnowledgePage() {
 
       {articles === null && !error ? <p className="card muted">Loading articles…</p> : null}
       {articles !== null && articles.length === 0 ? (
-        <div className="card"><h2>No articles yet</h2><p className="muted">Seed the demo corpus or save your first draft above.</p></div>
+        <div className="card"><h2>No articles yet</h2><p className="muted">Save your first draft above.</p></div>
       ) : null}
       {articles?.map((article) => (
         <article className="card" key={article.id} aria-label={article.title || article.source_id}>
@@ -142,7 +159,12 @@ export default function KnowledgePage() {
           <p className="muted small">
             <code>{article.source_id}</code> ·{' '}
             <span className={article.status === 'published' ? 'pill pill-ok' : 'pill pill-warn'}>{article.status}</span>{' '}
-            groups: {article.group_ids.join(', ') || 'all workspace members'}
+            groups: {article.group_ids.join(', ') || 'all workspace members'}{' '}
+            {article.status !== 'retired' ? (
+              <button type="button" className="secondary" disabled={busy} onClick={() => void onRetire(article)}>
+                Retire
+              </button>
+            ) : null}
           </p>
           <ul>
             {article.versions.map((version) => (

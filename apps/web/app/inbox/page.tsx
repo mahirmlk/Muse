@@ -135,7 +135,7 @@ function Inbox() {
       {!loading && !error && data && data.items.length === 0 ? (
         <div className="card">
           <h2>No tickets match these filters</h2>
-          <p className="muted">Try clearing the filters, or seed the demo corpus and sign in with a support-group account.</p>
+          <p className="muted">Try clearing the filters, signing in with an account that belongs to a support group, or running a Zendesk sync from Home.</p>
         </div>
       ) : null}
       {!loading && data && data.items.length > 0 ? (
