@@ -1,0 +1,119 @@
+"""Request dependencies: errors, session auth, workspace membership, CSRF.
+
+Inaccessible records return 404 so a guessed ID in another workspace cannot
+be distinguished from a missing one (docs/Architecture.md HTTP contract).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from fastapi import Depends, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.db import bind_context, get_db, workspace_context
+from app.models import Membership, User
+from app.models import Session as DbSession
+from app.security import token_hash
+
+SESSION_COOKIE = "muse_session"
+CSRF_COOKIE = "muse_csrf"
+
+
+class ApiError(Exception):
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        fields: dict | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.fields = fields
+
+
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def current_session(request: Request, db: Session = Depends(get_db)) -> DbSession:
+    token = request.cookies.get(SESSION_COOKIE, "")
+    if not token:
+        raise ApiError(401, "unauthenticated", "Sign-in required.")
+    row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+    if row is None or row.revoked_at is not None or _aware(row.expires_at) < datetime.now(UTC):
+        raise ApiError(401, "unauthenticated", "Sign-in required.")
+    row.last_seen_at = datetime.now(UTC)
+    db.commit()
+    return row
+
+
+def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    sess = current_session(request, db)
+    user = db.get(User, sess.user_id)
+    if user is None or not user.is_active:
+        raise ApiError(401, "unauthenticated", "Sign-in required.")
+    request.state.session = sess
+    request.state.user = user
+    return user
+
+
+class WorkspaceCtx:
+    def __init__(self, workspace_id: str, role: str, membership_id: str, user: User) -> None:
+        self.workspace_id = workspace_id
+        self.role = role
+        self.membership_id = membership_id
+        self.user = user
+
+
+def require_workspace(request: Request, db: Session = Depends(get_db)) -> WorkspaceCtx:
+    user = current_user(request, db)
+    sess: DbSession = request.state.session
+    target = request.headers.get("x-workspace-id") or sess.active_workspace_id
+    if not target:
+        raise ApiError(400, "workspace_required", "Select a workspace first.")
+    # Bind RLS context before the membership query so tenant tables are
+    # visible only inside the target workspace (missing context sees nothing).
+    bind_context(db, workspace_id=target, user_id=user.id)
+    membership = db.scalar(
+        select(Membership).where(Membership.workspace_id == target, Membership.user_id == user.id)
+    )
+    if membership is None:
+        raise ApiError(404, "not_found", "Record not found.")
+    workspace_context.set(target)
+    return WorkspaceCtx(target, membership.role, membership.id, user)
+
+
+def require_role(*roles: str):
+    def _check(ctx: WorkspaceCtx = Depends(require_workspace)) -> WorkspaceCtx:
+        if ctx.role not in roles:
+            raise ApiError(403, "forbidden", "Your role cannot perform this action.")
+        return ctx
+
+    return _check
+
+
+def csrf_protect(request: Request, db: Session = Depends(get_db)) -> None:
+    """Browser mutations: Origin allowlist + double-submit CSRF token."""
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return
+    origin = request.headers.get("origin", "")
+    settings = get_settings()
+    if origin and origin.rstrip("/") != settings.app_origin.rstrip("/"):
+        raise ApiError(403, "origin_rejected", "Request origin is not allowed.")
+    if not origin:
+        return  # non-browser client; session cookie still required downstream
+    sess = current_session(request, db)
+    header_token = request.headers.get("x-csrf-token", "")
+    cookie_token = request.cookies.get(CSRF_COOKIE, "")
+    if (
+        not header_token
+        or header_token != cookie_token
+        or token_hash(header_token) != sess.csrf_hash
+    ):
+        raise ApiError(403, "csrf_failed", "Missing or invalid CSRF token.")
