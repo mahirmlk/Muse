@@ -37,10 +37,22 @@ from app.muse.tickets import _get_visible_ticket
 
 router = APIRouter(prefix="/api/v1", tags=["retrieval"])
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from",
+    "how", "in", "is", "it", "of", "on", "or", "that", "tha", "the", "to",
+    "when", "will", "with", "doe",
+}
+
+
+def _stem(token: str) -> str:
+    # Crude plural trim so take/takes, day/days match on both sides.
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
 
 
 def _tokens(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
+    return [_stem(t) for t in _TOKEN_RE.findall(text.lower())]
 
 
 def chunk_paragraphs(body: str) -> list[str]:
@@ -130,7 +142,8 @@ def eligible_chunks(
 
 
 def _lexical_rank(query: str, candidates: list[tuple[Chunk, Article, ArticleVersion]]):
-    terms = Counter(_tokens(query))
+    # Stopwords carry no topic signal and must not outscore content terms.
+    terms = Counter(t for t in _tokens(query) if t not in _STOPWORDS and len(t) > 1)
     if not terms or not candidates:
         return []
     doc_freq: Counter[str] = Counter()
@@ -184,14 +197,21 @@ def _merge_rrf(lexical, vector, top_k: int):
 
 
 def detect_conflict(evidence: list[tuple[Chunk, Article, ArticleVersion, float]]) -> bool:
-    """Top candidates from 2+ distinct articles at comparable score."""
+    """Same-topic sources at comparable top score (e.g. shipping-window vs
+    shipping-express). Unrelated articles scoring similarly is weak lexical
+    ranking, not a policy conflict, so topics are grouped by source stem."""
     if len(evidence) < 2:
         return False
     top = evidence[0][3]
     if top <= 0:
         return False
-    sources = {a.source_id for _, a, _, s in evidence if s >= 0.6 * top}
-    return len(sources) >= 2
+    by_stem: dict[str, set[str]] = {}
+    for _, article, _, score in evidence:
+        if score < 0.6 * top:
+            continue
+        stem = article.source_id.split("-", 1)[0]
+        by_stem.setdefault(stem, set()).add(article.source_id)
+    return any(len(sources) >= 2 for sources in by_stem.values())
 
 
 class RetrievalIn(BaseModel):
@@ -246,7 +266,10 @@ def run_retrieval(
     now = datetime.now(UTC)
     candidates = eligible_chunks(db, ctx, version.locale, now)
     # Subject terms carry the topic; repeat them so they outweigh body noise.
-    query = f"{version.subject} {version.subject}\n{version.body_redacted}"
+    # Identifiers are redacted before the query leaves ticket scope.
+    from app.muse.redact import redact
+
+    query = f"{redact(version.subject)} {redact(version.subject)}\n{redact(version.body_redacted)}"
     lexical = _lexical_rank(query, candidates)
     ranked: list
     if mode == "vector":
