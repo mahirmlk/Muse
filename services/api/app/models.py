@@ -317,3 +317,67 @@ class Evidence(Base):
     score: Mapped[float] = mapped_column(default=0.0)
     channel: Mapped[str] = mapped_column(String(20), default="lexical")  # lexical|vector|hybrid
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Draft(Base):
+    """A generated (or escalated) reply draft. Never sent automatically."""
+
+    __tablename__ = "drafts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
+    ticket_version_id: Mapped[str] = mapped_column(ForeignKey("ticket_versions.id"), index=True)
+    retrieval_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    generation_key: Mapped[str] = mapped_column(String(300), unique=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(30), default="generating", index=True
+    )  # generating|awaiting_review|escalated|approved|rejected|stale
+    decision: Mapped[str] = mapped_column(String(20), default="")  # draft|escalate
+    topic: Mapped[str] = mapped_column(String(80), default="")
+    reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claims: Mapped[list] = mapped_column(JSON, default=list)
+    reason_code: Mapped[str] = mapped_column(String(60), default="")
+    reason_text: Mapped[str] = mapped_column(Text, default="")
+    prompt_version: Mapped[str] = mapped_column(String(80), default="pilot-v1")
+    model_id: Mapped[str] = mapped_column(String(120), default="")
+    provider: Mapped[str] = mapped_column(String(40), default="fixture")
+    fixture_label: Mapped[bool] = mapped_column(Boolean, default=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error_class: Mapped[str] = mapped_column(String(80), default="")
+    # Frozen inputs for stale checks (Phase 4): cited anchors + policy versions.
+    evidence_snapshot: Mapped[list] = mapped_column(JSON, default=list)
+    policy_revision_set: Mapped[list] = mapped_column(JSON, default=list)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class UsageRecord(Base):
+    """Token/cost ledger. Raw prompt/ticket text is never stored here."""
+
+    __tablename__ = "usage_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    draft_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    provider: Mapped[str] = mapped_column(String(40), default="fixture")
+    model_id: Mapped[str] = mapped_column(String(120), default="")
+    kind: Mapped[str] = mapped_column(String(20), default="draft")  # draft|embedding
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(
+        String(30), default="reserved", index=True
+    )  # reserved|settled|failed|blocked_budget
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
