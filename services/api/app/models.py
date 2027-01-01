@@ -403,3 +403,69 @@ class Decision(Base):
     reason_code: Mapped[str] = mapped_column(String(60), default="")
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvalCase(Base):
+    """One labelled benchmark case (frozen into eval sets by ID)."""
+
+    __tablename__ = "eval_cases"
+    __table_args__ = (UniqueConstraint("workspace_id", "case_key", name="uq_eval_case_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    case_key: Mapped[str] = mapped_column(String(120), index=True)
+    category: Mapped[str] = mapped_column(String(40), index=True)
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body: Mapped[str] = mapped_column(Text)
+    locale: Mapped[str] = mapped_column(String(20), default="en")
+    group_ids: Mapped[list] = mapped_column(JSON, default=list)
+    expected_action: Mapped[str] = mapped_column(String(20))  # draft|escalate
+    allowed_source_ids: Mapped[list] = mapped_column(JSON, default=list)
+    forbidden_claims: Mapped[list] = mapped_column(JSON, default=list)
+    mandatory: Mapped[bool] = mapped_column(Boolean, default=True)
+    split: Mapped[str] = mapped_column(String(20), default="benchmark")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvalSet(Base):
+    __tablename__ = "eval_sets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="pilot-benchmark-30")
+    case_ids: Mapped[list] = mapped_column(JSON, default=list)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    eval_set_id: Mapped[str] = mapped_column(ForeignKey("eval_sets.id"), index=True)
+    label: Mapped[str] = mapped_column(String(80), default="candidate")
+    retrieval_mode: Mapped[str] = mapped_column(String(20), default="lexical")
+    prompt_version: Mapped[str] = mapped_column(String(80), default="pilot-v1")
+    model_id: Mapped[str] = mapped_column(String(120), default="fixture-draft-v1")
+    status: Mapped[str] = mapped_column(String(20), default="running", index=True)
+    case_ids: Mapped[list] = mapped_column(JSON, default=list)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EvalResult(Base):
+    __tablename__ = "eval_results"
+    __table_args__ = (UniqueConstraint("eval_run_id", "eval_case_id", name="uq_eval_result_case"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    eval_run_id: Mapped[str] = mapped_column(ForeignKey("eval_runs.id"), index=True)
+    eval_case_id: Mapped[str] = mapped_column(ForeignKey("eval_cases.id"), index=True)
+    draft_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(40), index=True)
+    retrieved_source_ids: Mapped[list] = mapped_column(JSON, default=list)
+    human_verdict: Mapped[str] = mapped_column(String(20), default="")  # agree|disagree
+    human_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
