@@ -69,7 +69,10 @@ Introduce edit history, stale checks, manual copy and a read-only Zendesk connec
 
 **Pass when** A policy update blocks old copies. Replaying the last provider page creates no duplicate tickets.
 
-- [ ] Reviewed diff, passing tests and evidence recorded.
+- [x] Reviewed diff, passing tests and evidence recorded.
+  - Backend: `uv run pytest` 37 passed (Phase 4: edit→approve→manual copy with `Cache-Control: no-store`, retired-policy and new-ticket-revision stale blocks (412), decision guards 403/428/409/422, Zendesk fixture sync replay imported 3 then skipped 3 with redaction, sandbox config check, cross-workspace 404); Ruff/mypy clean; Alembic 0006 smoke ok.
+  - Zendesk live path is implemented read-only (subdomain-restricted incremental export, checkpoint after each committed page, auth pause) but **unverified live** — no sandbox account was used; fixture adapter exercised instead.
+  - Web: lint/tsc/unit/build pass; ticket page gains edit/approve/reject/escalate/copy controls with If-Match and decision history; `/review` queue with status filter shipped. Real-browser Phase 4 journey unverified this round.
 
 ## 5. Make quality measurable
 
