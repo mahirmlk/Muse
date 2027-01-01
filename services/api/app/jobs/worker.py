@@ -1,0 +1,143 @@
+"""Outbox worker: claim due rows with a bounded lease, at-least-once.
+
+Handlers recheck workspace/revision and a unique effect key before work.
+Architecture targets Celery + Redis; the durable semantics required here
+(one-transaction outbox, leases, reclaim, attempt records) are implemented
+directly so the pilot runs identically with or without a broker. A Celery
+adapter can publish the same job IDs later without changing domain code.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models import JobAttempt, JobOutbox
+
+log = logging.getLogger("muse.worker")
+
+Handler = Callable[[Session, JobOutbox], None]
+HANDLERS: dict[str, Handler] = {}
+
+LEASE = timedelta(seconds=120)
+
+
+def register(kind: str, handler: Handler) -> None:
+    HANDLERS[kind] = handler
+
+
+def enqueue(
+    db: Session,
+    kind: str,
+    payload: dict,
+    workspace_id: str | None = None,
+    idempotency_key: str = "",
+) -> JobOutbox:
+    if idempotency_key:
+        existing = db.scalar(select(JobOutbox).where(JobOutbox.idempotency_key == idempotency_key))
+        if existing is not None:
+            return existing
+    job = JobOutbox(
+        workspace_id=workspace_id,
+        kind=kind,
+        payload=payload,
+        idempotency_key=idempotency_key,
+    )
+    db.add(job)
+    db.flush()
+    return job
+
+
+def _claim_one(db: Session) -> JobOutbox | None:
+    now = datetime.now(UTC)
+    stmt = (
+        select(JobOutbox)
+        .where(
+            or_(
+                JobOutbox.status == "pending",
+                (JobOutbox.status == "claimed") & (JobOutbox.lease_expires_at < now),
+            ),
+            JobOutbox.available_at <= now,
+        )
+        .order_by(JobOutbox.created_at)
+        .limit(1)
+    )
+    job = db.scalar(stmt)
+    if job is None:
+        return None
+    job.status = "claimed"
+    job.lease_expires_at = now + LEASE
+    job.attempts += 1
+    db.add(JobAttempt(job_id=job.id, result="running"))
+    db.commit()
+    return job
+
+
+def run_once(db: Session) -> bool:
+    """Process at most one due job. Returns True if work was claimed."""
+    job = _claim_one(db)
+    if job is None:
+        return False
+    settings = get_settings()
+    attempt = db.scalar(
+        select(JobAttempt).where(JobAttempt.job_id == job.id).order_by(JobAttempt.started_at.desc())
+    )
+    handler = HANDLERS.get(job.kind)
+    try:
+        if handler is None:
+            raise RuntimeError(f"no handler registered for job kind {job.kind!r}")
+        handler(db, job)
+        db.commit()
+        job.status = "done"
+        job.last_error = ""
+        if attempt is not None:
+            attempt.result = "succeeded"
+            attempt.finished_at = datetime.now(UTC)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001 - record and retry with backoff
+        db.rollback()
+        fresh = db.get(JobOutbox, job.id)
+        if fresh is not None:
+            fresh.last_error = str(exc)[:500]
+            if fresh.attempts >= settings.max_job_attempts:
+                fresh.status = "failed"
+            else:
+                fresh.status = "pending"
+                backoff = timedelta(seconds=min(60, 2**fresh.attempts * 5))
+                fresh.available_at = datetime.now(UTC) + backoff
+                fresh.lease_expires_at = None
+            db.commit()
+        attempt = db.scalar(
+            select(JobAttempt)
+            .where(JobAttempt.job_id == job.id)
+            .order_by(JobAttempt.started_at.desc())
+        )
+        if attempt is not None:
+            attempt.result = "failed"
+            attempt.error = str(exc)[:500]
+            attempt.finished_at = datetime.now(UTC)
+            db.commit()
+        log.warning("job %s (%s) failed: %s", job.id, job.kind, exc)
+    return True
+
+
+def main() -> None:
+    logging.basicConfig(level=get_settings().log_level)
+    from app.db import SessionLocal  # deferred: registers app on import paths
+
+    log.info("worker started; handlers=%s", sorted(HANDLERS))
+    while True:
+        with SessionLocal() as db:
+            did = run_once(db)
+        if not did:
+            time.sleep(1.0)
+
+
+if __name__ == "__main__":
+    main()
