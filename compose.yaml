@@ -6,8 +6,12 @@ x-api-env: &api-env
   env_file:
     - .env
   environment:
-    # Runtime role (non-owner) assembled from split vars; owner only migrates.
-    DATABASE_URL: postgresql+psycopg://${DB_RUNTIME_USER}:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB}
+    # DATABASE_URL from .env wins when set (hosted/staging, e.g. Neon pooled
+    # DSN); blank falls back to the local runtime-role Postgres service.
+    DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${DB_RUNTIME_USER}:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB}}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    CONNECTED_WORKSPACE_ID: ${CONNECTED_WORKSPACE_ID:-}
+    INTEGRATION_MODE: ${INTEGRATION_MODE:-fixture}
     REDIS_URL: redis://redis:6379/0
     DB_HOST: db
 
@@ -47,7 +51,9 @@ services:
     env_file:
       - .env
     environment:
-      MIGRATION_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # MIGRATION_DATABASE_URL from .env wins when set (hosted direct DSN,
+      # never the pooled endpoint); blank falls back to the local owner role.
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}}
     command: ["alembic", "upgrade", "head"]
     depends_on:
       db:
