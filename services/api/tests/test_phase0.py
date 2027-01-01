@@ -35,6 +35,34 @@ def test_health_live_and_ready(client):
     assert ready.json()["checks"] == {"database": "ok", "schema": "ok"}
 
 
+def test_health_live_reports_integration_mode(client):
+    live = client.get("/health/live")
+    assert live.json()["integration_mode"] == "fixture"
+
+
+def test_worker_handlers_registered_with_app(client):
+    # The standalone worker process imports app.main; building the app must
+    # register every job kind, or the worker idles with handlers=[].
+    from app.jobs.worker import HANDLERS
+
+    assert {"article.index", "draft.generate", "zendesk.sync"} <= set(HANDLERS)
+
+
+def test_postgres_url_normalized_to_psycopg():
+    # Hosted providers (Neon) hand out bare postgresql:// DSNs; SQLAlchemy
+    # would otherwise pick the psycopg2 dialect, which we do not install.
+    runtime = Settings(
+        _env_file=None, DATABASE_URL="postgresql://u:p@ep-host.example/db?sslmode=require"
+    )
+    assert runtime.sqlalchemy_url.startswith("postgresql+psycopg://")
+    migration = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite:///./x.db",
+        MIGRATION_DATABASE_URL="postgres://u:p@ep-host.example/db",
+    )
+    assert migration.migration_url.startswith("postgresql+psycopg://")
+
+
 def test_login_wrong_password_then_success(client):
     _two_workspaces_with_users()
     email = unique_email("login")
@@ -130,6 +158,10 @@ def test_settings_sandbox_reports_missing_keys():
         app_env="local",
         integration_mode="sandbox",
         ai_drafts_enabled=True,
+        connected_workspace_id="",
+        zendesk_subdomain="",
+        zendesk_oauth_token="",
+        openai_api_key="",
     )
     missing = s.missing_connected_config()
     assert "CONNECTED_WORKSPACE_ID" in missing

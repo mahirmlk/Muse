@@ -54,9 +54,10 @@ A hybrid candidate run + Compare view lists regressions/improvements by case.
 | Mode | Status |
 |---|---|
 | Fixture | **Verified.** All acceptance tests, benchmark, browser journeys (host servers), Compose image builds and a healthy Compose boot with seed + login + cross-workspace 404 (Phase 0). |
-| Sandbox (paid) | **Partially verified.** The machine-level `OPENAI_API_KEY` was validated live once via the free models-list endpoint (HTTP 200). No paid generation or embedding call was run; no price table is configured, daily budget is `0`, so paid paths are untested end-to-end and deliberately disabled. |
+| Sandbox (paid) | **Configured, blocked on account credits.** Local `.env` now carries the sandbox profile (`gpt-4o-mini`, `text-embedding-3-small` at 1536 dims, price table `services/api/model_prices.json`, $2/day budget cap). Models-list returns HTTP 200, but a real embeddings call returned `429 insufficient_quota` (`credit_balance_exhausted` — the account has no credits), so paid generation/embeddings remain unproven until credits are added. The identical code paths passed end-to-end in fixture mode on Docker (below). |
 | Live (Zendesk) | **Unverified.** Read-only incremental sync is implemented and fixture-tested (replay-safe, redacting, checkpointed). No live Zendesk account was connected; subdomain/token/binding checks exist in code only. |
 | Compose-booted Playwright | **Verified.** Docker Desktop restarted; full stack built and booted (Postgres migrations `0002→0007`, seed, healthy api/worker/scheduler/web), both browser journeys passed against the Compose deployment. Three container-only bugs were found and fixed in this pass: fixture path depth (package-relative now), Next rewrite build-arg (`API_ORIGIN=http://api:8000` baked for Docker), and seeder group backfill flushed per RLS context. |
+| Staging hardening (`feat/staging-neon`) | **Verified locally; hosted Neon pending.** Fresh-volume Docker rehearsal to migration `0008`: operator smoke (login → article → publish/index → ticket import → hybrid retrieval → draft → approve → copy) passes with fixture-labelled generation, and both Playwright journeys pass against staging accounts (`owner@staging.local`). Four container-only bugs found and fixed: refresh-after-commit under RLS (8 sites now re-bind workspace context), worker handler registration (dual-module `__main__` sync, fail-fast when empty), worker/scheduler RLS claim visibility (migration `0008` adds the `app.system` dispatch flag), and scheduler visibility reusing the same flag. Frontend↔API parity completed (workspace switcher, sign-out, Zendesk status/sync panel, article retire, real system-status panel); no mock data is rendered. **Neon blocker:** the pooled endpoint hostname in `.env` does not resolve (NXDOMAIN from host and container; `console.neon.tech` resolves) — re-copy the connection string from the Neon console, then migrate. See `docs/Staging.md`. |
 
 ## Demo script (10 minutes, fixture data)
 
@@ -102,16 +103,18 @@ A hybrid candidate run + Compare view lists regressions/improvements by case.
   are not yet configured.
 - Paid OpenAI generation/embeddings and live Zendesk sync are code-complete
   but unverified against real vendor accounts (see inventory above).
-- Tests run on SQLite; Postgres RLS/pgvector/FTS paths were verified once in
-  Compose (Phase 0) and by migration smoke, not on every phase.
+- Tests run on SQLite; Postgres RLS/pgvector/FTS paths are verified in the
+  Compose rehearsal (migrations `0001→0008`, worker claim/index/draft flows),
+  but not yet against the hosted Neon database (pending a resolvable DSN).
 
 ## Operator next steps (deliberate, one at a time)
 
-1. Keep fixture mode for demos. To try paid drafts: set `INTEGRATION_MODE=sandbox`,
-   `CONNECTED_WORKSPACE_ID` (from `GET /api/v1/auth/me`), `OPENAI_MODEL`,
-   `AI_DRAFTS_ENABLED=true`, a small `DAILY_MODEL_BUDGET_USD`, and a
-   `MODEL_PRICE_TABLE_PATH` JSON price file — then run a benchmark comparison
-   before enabling for agents. Never commit keys.
+1. Keep fixture mode for demos. Paid sandbox is configured locally (see
+   `docs/Staging.md`) but the OpenAI account needs credits
+   (`credit_balance_exhausted`) and the Neon DSN hostname must be re-copied
+   from the console (it does not resolve). After both, run
+   `scripts/staging-smoke.py` in sandbox mode plus a benchmark comparison
+   before enabling paid drafts for agents. Never commit keys.
 2. Zendesk: create an isolated read-only token owner, set
    `ZENDESK_SUBDOMAIN` + `ZENDESK_OAUTH_TOKEN`, owner triggers sync from
    `POST /api/v1/connections/zendesk/sync`; watch `paused_auth` status.

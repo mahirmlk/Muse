@@ -104,6 +104,20 @@ Run every acceptance case in [Product.md](Product.md), the release checks in [De
 - [ ] Customer scope, release approval and environment costs recorded before any live rollout.
   - Pending human approval step before any live rollout; costs are $0 in fixture mode. Second-user clean-account reproduction rehearsed with seeded Contoso/agent accounts; a real second person has not yet run it (pre-pilot TODO in Release.md).
 
+## Staging hardening (post-pilot)
+
+Branch `feat/staging-neon` (from `release/muse-pilot`)
+
+Production-staging preparation against hosted Postgres (Neon) with the
+frontend fully wired to real APIs (no mock data). Details and blockers in
+[Staging.md](Staging.md); inventory updated in [Release.md](Release.md).
+
+- [x] Frontend↔backend parity audit: every page calls real APIs; added the missing UI for workspace switching, sign-out, Zendesk status/sync, article retire, and a real system-status panel. Demo labelling is now driven by the API's actual integration mode.
+- [x] Pooled-Postgres handling: bare `postgresql://` DSNs normalized to psycopg3; PgBouncer/Neon pooled endpoints use NullPool with prepared statements disabled.
+- [x] Container-only worker bugs fixed by rehearsal: refresh-after-commit under RLS (re-bind context, 8 sites), worker handler registration on the standalone process (dual-module sync + fail-fast), and cross-workspace job claim/scan visibility via migration `0008` (`app.system` flag, worker/scheduler only).
+- [x] Docker rehearsal on fresh Postgres to `0008`: operator smoke passes in fixture mode (article → index → ticket → hybrid retrieval → draft → approve → copy); Playwright journeys pass with staging accounts; backend gate green (53 tests).
+- [ ] Hosted Neon migration + sandbox paid proof. Blocked on two operator actions: the pooled Neon hostname in `.env` does not resolve in DNS (re-copy from the Neon console), and the OpenAI account reports `credit_balance_exhausted` (add credits). Commands are ready in [Staging.md](Staging.md).
+
 ## Continue with Codex
 
 > Re-read the product documents and inspect the current implementation. Take the next incomplete phase. Reproduce one failure first, implement the smallest end-to-end change, then run its acceptance checks. Update this plan with the evidence, commands and unverified items. Stop at the review boundary.
