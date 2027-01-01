@@ -210,6 +210,10 @@ class ArticleVersion(Base):
         String(20), default="draft", index=True
     )  # draft|published|retired
     publication_actor: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    index_status: Mapped[str] = mapped_column(
+        String(20), default="none"
+    )  # none|pending|ready|failed
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -255,3 +259,61 @@ class TicketVersion(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     checksum: Mapped[str] = mapped_column(String(64))
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Chunk(Base):
+    """Indexed paragraph of a published article version.
+
+    ``embedding`` holds the portable JSON vector (exact search in Python);
+    PostgreSQL deployments add a pgvector column in migration 0004 and the
+    adapter prefers it when present. Incompatible vector spaces (different
+    model/dimension) are never mixed: retrieval filters on both fields.
+    """
+
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("article_version_id", "chunk_index", name="uq_chunk_version_index"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), index=True)
+    article_version_id: Mapped[str] = mapped_column(ForeignKey("article_versions.id"), index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    anchor: Mapped[str] = mapped_column(String(300), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding_model: Mapped[str] = mapped_column(String(120), default="")
+    embedding_dim: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RetrievalRun(Base):
+    """Frozen candidate set for one ticket revision (never reused across WS)."""
+
+    __tablename__ = "retrieval_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
+    ticket_version_id: Mapped[str] = mapped_column(ForeignKey("ticket_versions.id"), index=True)
+    mode: Mapped[str] = mapped_column(String(20), default="lexical")
+    locale: Mapped[str] = mapped_column(String(20), default="en")
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Evidence(Base):
+    __tablename__ = "evidence"
+    __table_args__ = (
+        UniqueConstraint("retrieval_run_id", "chunk_id", name="uq_evidence_run_chunk"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    retrieval_run_id: Mapped[str] = mapped_column(ForeignKey("retrieval_runs.id"), index=True)
+    chunk_id: Mapped[str] = mapped_column(ForeignKey("chunks.id"), index=True)
+    rank: Mapped[int] = mapped_column(Integer)
+    score: Mapped[float] = mapped_column(default=0.0)
+    channel: Mapped[str] = mapped_column(String(20), default="lexical")  # lexical|vector|hybrid
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
