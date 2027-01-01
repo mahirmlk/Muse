@@ -1,0 +1,82 @@
+# Muse | Implementation plan
+
+Work in order. Branch names are proposals. Each phase depends on the previous accepted change. Use a small pull request per phase and keep branches after merge. Mark a phase complete only when its evidence exists.
+
+## First Codex prompt
+
+> Read Agents.md (or AGENTS.md if renamed), Product.md, Architecture.md, Integrations.md, Deployment.md, Plan.md and .env.example. Inspect the repository. Implement phase 0 for Muse only. Make the local path runnable, execute the tests, and give me exact commands, evidence and any unresolved blockers. Avoid external writes and paid provisioning.
+
+## 0. Bootstrap and prove isolation
+
+Branch `chore/muse-foundation`
+
+Create the layout from Architecture.md, pin compatible runtimes and dependencies, implement settings validation, Compose, migrations, session login, workspace selection, API health endpoints and a responsive web shell. Build the CLI and CI commands listed in Deployment.md. Seed two isolated workspaces and accounts using a local-only command. Disable network access to vendors in fixture tests.
+
+**Pass when** a clean checkout starts locally with no vendor keys, a user can sign in, a second workspace cannot read the first, and CI runs lint, type checks, migrations and at least one browser journey.
+
+- [ ] Bootstrap evidence recorded.
+
+## 1. Build the offline review queue
+
+Branch `feat/muse-inbox`
+
+Load five approved articles and three synthetic request categories. Add ticket versions, access groups and a manual review view.
+
+**Pass when** Repeated imports are stable. An unauthorised user cannot fetch ticket text or previews.
+
+- [ ] Reviewed diff, passing tests and evidence recorded.
+
+## 2. Add evidence retrieval
+
+Branch `feat/muse-retrieval`
+
+Implement versioned indexing, full-text search and a pgvector adapter. Display candidate paragraphs and their validity dates.
+
+**Pass when** An expired or inaccessible source never appears in results. Test both lexical and vector paths.
+
+- [ ] Reviewed diff, passing tests and evidence recorded.
+
+## 3. Generate and validate drafts
+
+Branch `feat/muse-drafts`
+
+Add redaction, model budget reservation, structured responses, reference checks and fallback escalation. Keep fixture output clearly labelled.
+
+**Pass when** An invented citation, provider timeout and blocked topic all become reviewable cases.
+
+- [ ] Reviewed diff, passing tests and evidence recorded.
+
+## 4. Add human decisions and helpdesk sync
+
+Branch `feat/muse-review`
+
+Introduce edit history, stale checks, manual copy and a read-only Zendesk connection. Persist cursors after durable imports.
+
+**Pass when** A policy update blocks old copies. Replaying the last provider page creates no duplicate tickets.
+
+- [ ] Reviewed diff, passing tests and evidence recorded.
+
+## 5. Make quality measurable
+
+Branch `feat/muse-evals`
+
+Create a labelled 30-case benchmark, compare baseline and candidate, inspect failures and report usage. Include missing policies, conflicting articles and restricted groups.
+
+**Pass when** All mandatory cases have a recorded outcome and human review. Any observed isolation failure blocks release.
+
+- [ ] Reviewed diff, passing tests and evidence recorded.
+
+## 6. Prove readiness and hand over
+
+Branch `release/muse-pilot`
+
+Run every acceptance case in [Product.md](Product.md), the release checks in [Deployment.md](Deployment.md) and the connection checks in [Integrations.md](Integrations.md). Record fixture, sandbox and live results separately. Review permissions, retention, billing limits and failure recovery. Package a short demo, test evidence, known limitations and operator instructions. Have a second user reproduce the main workflow from a clean account.
+
+- [ ] CI green and business checks reviewed.
+- [ ] Rollback rehearsed on a disposable environment.
+- [ ] Provider evidence attached or unavailable features explicitly excluded.
+- [ ] Customer scope, release approval and environment costs recorded before any live rollout.
+
+## Continue with Codex
+
+> Re-read the product documents and inspect the current implementation. Take the next incomplete phase. Reproduce one failure first, implement the smallest end-to-end change, then run its acceptance checks. Update this plan with the evidence, commands and unverified items. Stop at the review boundary.
