@@ -21,8 +21,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </div>
             <nav className="main-nav" aria-label="Primary">
               <Link href="/">Home</Link>
-              <span className="is-disabled" title="Arrives in Phase 1">Inbox</span>
-              <span className="is-disabled" title="Arrives in Phase 1">Knowledge</span>
+              <Link href="/inbox">Inbox</Link>
+              <Link href="/knowledge">Knowledge</Link>
               <span className="is-disabled" title="Arrives in Phase 4">Review</span>
               <span className="is-disabled" title="Arrives in Phase 5">Evaluations</span>
               <span className="is-disabled" title="Arrives in Phase 5">Usage</span>

@@ -84,6 +84,51 @@ export async function apiJson<T>(path: string, method: string, payload?: unknown
   });
 }
 
+export interface TicketSummary {
+  id: string;
+  external_id: string;
+  topic: string;
+  urgency: string;
+  locale: string;
+  review_status: string;
+  revision: number;
+  subject: string;
+  body: string | null;
+  preview: string;
+  group_ids: string[];
+  received_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArticleVersionSummary {
+  id: string;
+  version_no: number;
+  status: string;
+  checksum: string;
+  group_ids: string[];
+  valid_from: string | null;
+  valid_to: string | null;
+  body: string | null;
+  created_at: string;
+}
+
+export interface ArticleSummary {
+  id: string;
+  source_id: string;
+  title: string;
+  locale: string;
+  status: string;
+  current_version_id: string | null;
+  revision: number;
+  group_ids: string[];
+  valid_from: string | null;
+  valid_to: string | null;
+  checksum: string | null;
+  updated_at: string;
+  versions: ArticleVersionSummary[];
+}
+
 export interface SessionPayload {
   user: { id: string; email: string; display_name: string };
   active_workspace_id: string | null;
