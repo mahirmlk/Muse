@@ -6,12 +6,15 @@ from fastapi import FastAPI
 
 
 def register_routers(app: FastAPI) -> None:
-    from app.muse import articles, drafts, retrieval, tickets
+    from app.muse import articles, drafts, retrieval, review, tickets, zendesk_sync
 
     app.include_router(tickets.router)
     app.include_router(articles.router)
     app.include_router(retrieval.router)
     app.include_router(drafts.router)
+    app.include_router(review.router)
+    app.include_router(zendesk_sync.router)
     retrieval.register_handlers()
     drafts.register_handlers()
-    # Phase 4+: review, evaluations, usage.
+    zendesk_sync.register_handlers()
+    # Phase 5+: evaluations, usage.
