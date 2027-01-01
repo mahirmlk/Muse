@@ -26,10 +26,10 @@ WORKSPACES = [
 ]
 
 USERS = [
-    ("owner@northwind.demo", "Northwind Owner", "northwind-demo", "owner"),
-    ("agent@northwind.demo", "Northwind Agent", "northwind-demo", "operator"),
-    ("viewer@northwind.demo", "Northwind Viewer", "northwind-demo", "viewer"),
-    ("owner@contoso.demo", "Contoso Owner", "contoso-demo", "owner"),
+    ("owner@northwind.demo", "Northwind Owner", "northwind-demo", "owner", []),
+    ("agent@northwind.demo", "Northwind Agent", "northwind-demo", "operator", ["support"]),
+    ("viewer@northwind.demo", "Northwind Viewer", "northwind-demo", "viewer", ["support"]),
+    ("owner@contoso.demo", "Contoso Owner", "contoso-demo", "owner", []),
 ]
 
 
@@ -65,7 +65,7 @@ def seed_demo() -> int:
             workspaces[slug] = _ensure_workspace(db, slug, name)
             if before is None:
                 created += 1
-        for email, display, slug, role in USERS:
+        for email, display, slug, role, groups in USERS:
             user = db.scalar(select(User).where(User.email == email))
             if user is None:
                 user = User(
@@ -84,9 +84,28 @@ def seed_demo() -> int:
                 )
             )
             if existing is None:
-                db.add(Membership(workspace_id=workspaces[slug].id, user_id=user.id, role=role))
+                db.add(
+                    Membership(
+                        workspace_id=workspaces[slug].id,
+                        user_id=user.id,
+                        role=role,
+                        groups=list(groups),
+                    )
+                )
                 created += 1
         db.commit()
+
+        # Demo corpus (Northwind only; Contoso stays empty to prove isolation).
+        from app.muse.seed_data import seed_workspace_content
+
+        owner_row = db.scalar(select(User).where(User.email == "owner@northwind.demo"))
+        if owner_row is not None:
+            bind_context(
+                db,
+                workspace_id=workspaces["northwind-demo"].id,
+                user_id=owner_row.id,
+            )
+            seed_workspace_content(db, workspaces["northwind-demo"].id, owner_row.id)
 
         # Expiring local sign-in link for the demo owner (console only).
         owner = db.scalar(select(User).where(User.email == "owner@northwind.demo"))
@@ -104,7 +123,7 @@ def seed_demo() -> int:
     print("Muse demo seed complete (fixture mode, synthetic records).")
     print("Workspaces: northwind-demo, contoso-demo")
     print("Accounts (local demo password): DemoPass!123")
-    for email, _, _, role in USERS:
+    for email, _, _, role, _groups in USERS:
         print(f"  {email}  ({role})")
     print(f"Sign-in link (15 min, local console only): {origin}/login?token={raw}")
     print(f"Or open {origin} and sign in with owner@northwind.demo")

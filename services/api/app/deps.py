@@ -64,11 +64,27 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 class WorkspaceCtx:
-    def __init__(self, workspace_id: str, role: str, membership_id: str, user: User) -> None:
+    def __init__(
+        self,
+        workspace_id: str,
+        role: str,
+        membership_id: str,
+        user: User,
+        groups: list[str] | None = None,
+    ) -> None:
         self.workspace_id = workspace_id
         self.role = role
         self.membership_id = membership_id
         self.user = user
+        self.groups: list[str] = groups or []
+
+    def can_access_groups(self, record_groups: list[str] | None) -> bool:
+        """Owners bypass; others need an intersection (fail closed)."""
+        if self.role == "owner":
+            return True
+        if not record_groups:
+            return True  # ungrouped record: visible to workspace members
+        return bool(set(self.groups) & set(record_groups))
 
 
 def require_workspace(request: Request, db: Session = Depends(get_db)) -> WorkspaceCtx:
@@ -86,7 +102,7 @@ def require_workspace(request: Request, db: Session = Depends(get_db)) -> Worksp
     if membership is None:
         raise ApiError(404, "not_found", "Record not found.")
     workspace_context.set(target)
-    return WorkspaceCtx(target, membership.role, membership.id, user)
+    return WorkspaceCtx(target, membership.role, membership.id, user, membership.groups or [])
 
 
 def require_role(*roles: str):

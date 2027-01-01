@@ -6,5 +6,8 @@ from fastapi import FastAPI
 
 
 def register_routers(app: FastAPI) -> None:
-    # Phase 1+: inbox, retrieval, drafts, review, evaluations, usage.
-    return None
+    from app.muse import articles, tickets
+
+    app.include_router(tickets.router)
+    app.include_router(articles.router)
+    # Phase 2+: retrieval, drafts, review, evaluations, usage.
