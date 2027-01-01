@@ -30,7 +30,10 @@ Load five approved articles and three synthetic request categories. Add ticket v
 
 **Pass when** Repeated imports are stable. An unauthorised user cannot fetch ticket text or previews.
 
-- [ ] Reviewed diff, passing tests and evidence recorded.
+- [x] Reviewed diff, passing tests and evidence recorded.
+  - Backend: `uv run pytest` 16 passed (Phase 1: import replay stable, revision conflict detection, group-denied list/detail 404, viewer preview-only, foreign-group import 403, article draft→publish with If-Match 428/412, cross-workspace invisibility, inbox filters/search/last-sync); Ruff/mypy clean; Alembic 0003 up/down smoke ok.
+  - Seed smoke (fresh SQLite): agent sees 12 tickets + 5 published articles; re-seed is idempotent.
+  - Web: lint/tsc/unit/build pass; `/inbox` (URL-persisted filters), `/tickets/[id]` (version history, viewer preview), `/knowledge` (draft create + publish) shipped. Browser journey for Phase 1 pages unverified in a real browser this round (covered by API tests + build).
 
 ## 2. Add evidence retrieval
 

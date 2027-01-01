@@ -34,12 +34,16 @@ from app import security  # noqa: E402
 from app.db import SessionLocal, init_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
+    Article,
+    ArticleVersion,
     AuditEvent,
     Connection,
     JobAttempt,
     JobOutbox,
     MagicLink,
     Membership,
+    Ticket,
+    TicketVersion,
     User,
     Workspace,
 )
@@ -51,6 +55,10 @@ _TABLES = [
     AuditEvent,
     MagicLink,
     DbSession,
+    TicketVersion,
+    ArticleVersion,
+    Ticket,
+    Article,
     Membership,
     Connection,
     JobOutbox,
@@ -91,7 +99,13 @@ def make_workspace(slug: str, name: str = "") -> Workspace:
         return ws
 
 
-def make_user(email: str, workspace_slug: str, role: str, password: str = "TestPass!123") -> User:
+def make_user(
+    email: str,
+    workspace_slug: str,
+    role: str,
+    password: str = "TestPass!123",
+    groups: list[str] | None = None,
+) -> User:
     with SessionLocal() as db:
         ws = db.query(Workspace).filter_by(slug=workspace_slug).one()
         user = User(
@@ -99,7 +113,9 @@ def make_user(email: str, workspace_slug: str, role: str, password: str = "TestP
         )
         db.add(user)
         db.flush()
-        db.add(Membership(workspace_id=ws.id, user_id=user.id, role=role))
+        db.add(
+            Membership(workspace_id=ws.id, user_id=user.id, role=role, groups=list(groups or []))
+        )
         db.commit()
         db.refresh(user)
         return user
