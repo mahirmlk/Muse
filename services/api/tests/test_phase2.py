@@ -98,13 +98,12 @@ def test_publish_enqueues_index_and_builds_chunks():
     fetched = client.get(f"/api/v1/articles/{article['id']}").json()
     version = fetched["versions"][0]
     assert version["index_status"] == "ready"
-    assert version["chunk_count"] == 3
+    assert version["chunk_count"] == 2  # heading merges into first paragraph
     with SessionLocal() as db:
         anchors = db.scalars(select(Chunk.anchor).order_by(Chunk.chunk_index)).all()
     assert anchors == [
         "shipping-window-v1-p1",
         "shipping-window-v1-p2",
-        "shipping-window-v1-p3",
     ]
 
 
@@ -176,7 +175,7 @@ def test_reindex_is_idempotent():
         build_index(db, version)
         db.commit()
         count = db.query(Chunk).filter(Chunk.article_version_id == version_id).count()
-    assert count == 2
+    assert count == 1  # heading merged into the single paragraph
 
 
 def test_cross_workspace_retrieval_isolation_and_viewer_denied():

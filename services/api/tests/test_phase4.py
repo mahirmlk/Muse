@@ -8,7 +8,7 @@ from app.adapters.zendesk import check_connection
 from app.config import Settings
 from app.db import SessionLocal
 from app.jobs.worker import run_once
-from app.muse.zendesk_sync import sync_workspace
+from app.muse.zendesk_sync import FIXTURE_PATH, sync_workspace
 from tests.conftest import (
     csrf_headers,
     login_client,
@@ -208,6 +208,7 @@ def test_decision_guards():
 
 
 def test_zendesk_fixture_sync_replay_is_stable():
+    assert FIXTURE_PATH.exists(), "fixture JSONL must ship inside the package (Docker layout)"
     client, _, owner = _setup()
     first = sync_workspace(SessionLocal(), workspace_id("ws-a"), owner.id)
     assert first["imported"] == 3
