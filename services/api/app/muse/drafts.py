@@ -330,7 +330,9 @@ def is_stale(db: Session, draft: Draft) -> bool:
         # Anchors embed source + version; resolve via evidence chunk lookup.
         from app.models import Chunk
 
-        chunk = db.scalar(select(Chunk).where(Chunk.anchor == anchor))
+        chunk = db.scalar(
+            select(Chunk).where(Chunk.anchor == anchor, Chunk.workspace_id == draft.workspace_id)
+        )
         if chunk is None:
             return True
         version_id = chunk.article_version_id
@@ -349,7 +351,20 @@ def is_stale(db: Session, draft: Draft) -> bool:
     return False
 
 
+def effective_text(draft: Draft) -> str | None:
+    return draft.current_text if draft.current_text is not None else draft.reply_text
+
+
 def serialize_draft(db: Session, draft: Draft) -> dict:
+    from app.models import Decision
+
+    stale = is_stale(db, draft) if draft.status not in {"generating", "escalated"} else False
+    decisions = db.scalars(
+        select(Decision)
+        .where(Decision.draft_id == draft.id)
+        .order_by(Decision.created_at.desc())
+        .limit(20)
+    ).all()
     return {
         "id": draft.id,
         "ticket_id": draft.ticket_id,
@@ -359,10 +374,28 @@ def serialize_draft(db: Session, draft: Draft) -> dict:
         "decision": draft.decision,
         "topic": draft.topic,
         "reply": draft.reply_text,
+        "text": effective_text(draft),
+        "approved_revision": draft.approved_revision,
+        "can_copy": (
+            draft.status == "approved" and draft.approved_revision == draft.revision and not stale
+        ),
         "claims": list(draft.claims or []),
         "reason_code": draft.reason_code,
         "reason": draft.reason_text,
-        "stale": is_stale(db, draft) if draft.status not in {"generating", "escalated"} else False,
+        "stale": stale,
+        "decisions": [
+            {
+                "id": d.id,
+                "action": d.action,
+                "actor_id": d.actor_id,
+                "revision_before": d.revision_before,
+                "revision_after": d.revision_after,
+                "reason_code": d.reason_code,
+                "note": d.note,
+                "created_at": d.created_at.isoformat(),
+            }
+            for d in decisions
+        ],
         "evidence": list(draft.evidence_snapshot or []),
         "prompt_version": draft.prompt_version,
         "model": draft.model_id,

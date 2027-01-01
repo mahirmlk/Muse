@@ -38,9 +38,33 @@ from app.muse.tickets import _get_visible_ticket
 router = APIRouter(prefix="/api/v1", tags=["retrieval"])
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "from",
-    "how", "in", "is", "it", "of", "on", "or", "that", "tha", "the", "to",
-    "when", "will", "with", "doe",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "do",
+    "does",
+    "for",
+    "from",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "tha",
+    "the",
+    "to",
+    "when",
+    "will",
+    "with",
+    "doe",
 }
 
 
