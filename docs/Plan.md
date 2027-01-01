@@ -82,7 +82,10 @@ Create a labelled 30-case benchmark, compare baseline and candidate, inspect fai
 
 **Pass when** All mandatory cases have a recorded outcome and human review. Any observed isolation failure blocks release.
 
-- [ ] Reviewed diff, passing tests and evidence recorded.
+- [x] Reviewed diff, passing tests and evidence recorded.
+  - Backend: `uv run pytest` 43 passed (Phase 5: 30-case shape 12/6/4/4/4 all mandatory, baseline completes with sensitive 4/4 and zero access leaks, lexical-vs-hybrid compare with regressions list, human verdict recording, usage aggregates with null-on-zero-denominator, cross-workspace 404s); Ruff/mypy clean; Alembic 0007 smoke ok.
+  - Measured baseline (fixture corpus, lexical): 23/30 correct — answerable 10/12 (83% correct-source retrieval), missing-policy 6/6, sensitive 4/4, conflicting/stale 1/4, access-boundary 2/4 with **0 access leaks**; 5 missed escalations + 2 wrong retrievals recorded as failures for human review. A relevance gate (top passage must share ≥2 content terms) fixed single-word false drafts found by this benchmark. These are pilot-fixture numbers, not customer results.
+  - Web: lint/tsc/unit/build pass; `/evaluations` (run, compare, failure drilldown with agree/disagree) and `/usage` (cost, p95, failure rate, per-model table, unavailable states) shipped. Real-browser Phase 5 journey unverified this round.
 
 ## 6. Prove readiness and hand over
 
