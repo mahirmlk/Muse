@@ -43,7 +43,10 @@ Implement versioned indexing, full-text search and a pgvector adapter. Display c
 
 **Pass when** An expired or inaccessible source never appears in results. Test both lexical and vector paths.
 
-- [ ] Reviewed diff, passing tests and evidence recorded.
+- [x] Reviewed diff, passing tests and evidence recorded.
+  - Backend: `uv run pytest` 21 passed (Phase 2: publish enqueues `article.index` in the same transaction, worker builds stable anchors `source-v{n}-p{k}`, lexical filters expired + group-restricted sources, vector and hybrid/RRF paths return evidence, reindex idempotent, cross-workspace runs 404, viewer retrieval 403); Ruff/mypy clean; Alembic 0004 up/down smoke ok (Postgres adds FTS GIN + pgvector column).
+  - Demo seed now carries 5 current articles + 1 expired (2025) article; seeded retrieval returns only in-date shipping evidence (expired source absent). Lexical ranking is a pilot TF-IDF baseline — short keyword-free tickets can rank weakly (measured properly in Phase 5).
+  - Web: lint/tsc/unit/build pass; ticket page gains evidence panel (mode select, conflict notice, empty state), Knowledge shows index status/chunk counts. Real-browser Phase 2 journey unverified this round (API tests + build cover the contract).
 
 ## 3. Generate and validate drafts
 
