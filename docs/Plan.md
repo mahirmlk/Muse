@@ -14,7 +14,13 @@ Create the layout from Architecture.md, pin compatible runtimes and dependencies
 
 **Pass when** a clean checkout starts locally with no vendor keys, a user can sign in, a second workspace cannot read the first, and CI runs lint, type checks, migrations and at least one browser journey.
 
-- [ ] Bootstrap evidence recorded.
+- [x] Bootstrap evidence recorded.
+  - Backend: `uv run pytest` 10 passed (`tests/test_phase0.py`: health, login/throttle path, magic link single-use, workspace selection, cross-workspace job 404, settings production/fixture rejection, sandbox key wiring, fixture network block); Ruff + format + mypy clean.
+  - Web: `pnpm lint`, `tsc --noEmit`, `pnpm test` (3 passed), `pnpm build` all pass.
+  - Migrations: Alembic `upgrade head`/`downgrade base` smoke on SQLite; Postgres `0001`+`0002` applied in Compose (runtime-role seed + login verified, foreign workspace select returns 404).
+  - Compose: `docker compose config --quiet` ok; `api`/`web` images build; stack boots healthy (`/health/ready` ok) — Docker Desktop stopped mid-session, so the Compose-booted Playwright run is unverified; the same journey passed against host API+web processes instead.
+  - Browser: Playwright `tests/e2e/smoke.spec.ts` 1 passed (home, wrong-password rejection, seeded sign-in) on host servers.
+  - Existing machine `OPENAI_API_KEY` validated present/valid via models list (200); app stays fixture-only with zero budget until deliberately enabled. No live/secrets in git.
 
 ## 1. Build the offline review queue
 

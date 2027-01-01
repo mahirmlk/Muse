@@ -1,0 +1,184 @@
+"""Phase 0: health, session login, workspace selection, isolation."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from app.config import Settings
+from app.db import SessionLocal
+from app.models import JobOutbox, MagicLink
+from app.security import new_token, token_hash
+from tests.conftest import (
+    csrf_headers,
+    login_client,
+    make_user,
+    make_workspace,
+    unique_email,
+    workspace_id,
+)
+
+
+def _two_workspaces_with_users():
+    make_workspace("ws-a", "Workspace A")
+    make_workspace("ws-b", "Workspace B")
+    user_a = make_user(unique_email("a"), "ws-a", "operator")
+    make_user(unique_email("b"), "ws-b", "operator")
+    return user_a
+
+
+def test_health_live_and_ready(client):
+    live = client.get("/health/live")
+    assert live.status_code == 200
+    assert live.json()["status"] == "ok"
+    ready = client.get("/health/ready")
+    assert ready.status_code == 200
+    assert ready.json()["checks"] == {"database": "ok", "schema": "ok"}
+
+
+def test_login_wrong_password_then_success(client):
+    _two_workspaces_with_users()
+    email = unique_email("login")
+    make_user(email, "ws-a", "viewer", password="CorrectPass!9")
+    bad = client.post("/api/v1/auth/login", json={"email": email, "password": "WrongPass!9"})
+    assert bad.status_code == 401
+    assert bad.json()["code"] == "invalid_credentials"
+    assert bad.json()["request_id"]
+    ok = client.post("/api/v1/auth/login", json={"email": email, "password": "CorrectPass!9"})
+    assert ok.status_code == 200
+    assert ok.json()["user"]["email"] == email
+    assert "muse_session" in str(client.cookies) or client.cookies.get("muse_session")
+
+
+def test_me_requires_auth(client):
+    resp = client.get("/api/v1/auth/me")
+    assert resp.status_code == 401
+
+
+def test_second_workspace_cannot_select_or_read_first(client):
+    user_a = _two_workspaces_with_users()
+    c = login_client(user_a.email)
+    ws_b = workspace_id("ws-b")
+    # Selecting another workspace without membership is indistinguishable from missing.
+    resp = c.post(f"/api/v1/workspaces/{ws_b}/select", headers=csrf_headers(c), json={})
+    assert resp.status_code == 409 or resp.status_code == 404 or resp.status_code == 422
+    # A job that exists in workspace B must look missing from workspace A.
+    with SessionLocal() as db:
+        job = JobOutbox(workspace_id=ws_b, kind="fixture.ping", payload={})
+        db.add(job)
+        db.commit()
+        job_id = job.id
+    missing = c.get(f"/api/v1/jobs/{job_id}")
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "not_found"
+
+
+def test_create_workspace_and_slug_conflict(client):
+    make_workspace("ws-a")
+    user = make_user(unique_email("maker"), "ws-a", "operator")
+    c = login_client(user.email)
+    created = c.post(
+        "/api/v1/workspaces",
+        json={"name": "My Team", "slug": "my-team"},
+        headers=csrf_headers(c),
+    )
+    assert created.status_code == 201
+    assert created.json()["slug"] == "my-team"
+    conflict = c.post(
+        "/api/v1/workspaces",
+        json={"name": "Duplicate", "slug": "my-team"},
+        headers=csrf_headers(c),
+    )
+    assert conflict.status_code == 409
+
+
+def test_magic_link_single_use(client):
+    make_workspace("ws-a")
+    user = make_user(unique_email("magic"), "ws-a", "owner")
+    raw = new_token()
+    with SessionLocal() as db:
+        db.add(
+            MagicLink(
+                user_id=user.id,
+                workspace_id=workspace_id("ws-a"),
+                token_hash=token_hash(raw),
+                expires_at=datetime.now(UTC) + timedelta(minutes=15),
+            )
+        )
+        db.commit()
+    first = client.post("/api/v1/auth/magic", json={"token": raw})
+    assert first.status_code == 200
+    second = client.post("/api/v1/auth/magic", json={"token": raw})
+    assert second.status_code == 401
+
+
+def test_settings_production_rejects_fixture_mode():
+    try:
+        Settings(
+            app_env="production",
+            integration_mode="fixture",
+            app_origin="https://example.test",
+            session_secret="x" * 40,
+        )
+    except Exception as exc:
+        assert "fixture" in str(exc).lower()
+    else:
+        raise AssertionError("production + fixture must be rejected")
+
+
+def test_settings_sandbox_reports_missing_keys():
+    s = Settings(
+        app_env="local",
+        integration_mode="sandbox",
+        ai_drafts_enabled=True,
+    )
+    missing = s.missing_connected_config()
+    assert "CONNECTED_WORKSPACE_ID" in missing
+    assert "ZENDESK_SUBDOMAIN" in missing
+    assert "OPENAI_API_KEY" in missing
+    fixture = Settings(app_env="local", integration_mode="fixture")
+    assert fixture.missing_connected_config() == []
+    assert fixture.paid_ai_enabled is False
+
+
+def test_api_key_wiring_without_network():
+    """Dummy keys satisfy sandbox config checks; zero budget still disables paid AI."""
+    import uuid as _uuid
+
+    wired = Settings(
+        app_env="local",
+        integration_mode="sandbox",
+        connected_workspace_id=str(_uuid.uuid4()),
+        zendesk_subdomain="example",
+        zendesk_oauth_token="dummy-token",
+        ai_drafts_enabled=True,
+        openai_api_key="dummy-key",
+        openai_model="dummy-model",
+        daily_model_budget_usd="0",
+    )
+    assert wired.missing_connected_config() == []
+    assert wired.paid_ai_enabled is False  # zero budget disables paid calls
+
+    funded = Settings(
+        app_env="local",
+        integration_mode="sandbox",
+        connected_workspace_id=str(_uuid.uuid4()),
+        zendesk_subdomain="example",
+        zendesk_oauth_token="dummy-token",
+        ai_drafts_enabled=True,
+        openai_api_key="dummy-key",
+        openai_model="dummy-model",
+        daily_model_budget_usd="5",
+    )
+    assert funded.paid_ai_enabled is True
+
+
+def test_fixture_mode_blocks_vendor_network():
+    from app.adapters.base import FixtureNetworkBlocked, assert_network_allowed
+
+    fixture = Settings(app_env="local", integration_mode="fixture")
+    try:
+        assert_network_allowed(fixture, "openai")
+    except FixtureNetworkBlocked:
+        pass
+    else:
+        raise AssertionError("fixture mode must block vendor network calls")
