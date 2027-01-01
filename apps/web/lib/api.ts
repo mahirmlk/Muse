@@ -163,6 +163,19 @@ export interface DraftSummary {
   decision: string;
   topic: string;
   reply: string | null;
+  text: string | null;
+  approved_revision: number | null;
+  can_copy: boolean;
+  decisions: {
+    id: string;
+    action: string;
+    actor_id: string | null;
+    revision_before: number;
+    revision_after: number;
+    reason_code: string;
+    note: string;
+    created_at: string;
+  }[];
   claims: { text: string; chunk_ids: string[] }[];
   reason_code: string;
   reason: string;

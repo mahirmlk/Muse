@@ -39,6 +39,65 @@ export default function TicketPage() {
   const [draft, setDraft] = useState<DraftSummary | null>(null);
   const [draftError, setDraftError] = useState('');
   const [draftBusy, setDraftBusy] = useState(false);
+  const [editText, setEditText] = useState('');
+  const [escalateReason, setEscalateReason] = useState('needs_human_judgement');
+  const [copiedText, setCopiedText] = useState('');
+
+  useEffect(() => {
+    if (draft) setEditText(draft.text ?? '');
+  }, [draft]);
+
+  async function postDecision(action: string, extra: Record<string, string> = {}) {
+    if (!draft) return;
+    setDraftBusy(true);
+    setDraftError('');
+    try {
+      const updated = await apiFetch<DraftSummary>(`/api/v1/drafts/${draft.id}/decisions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken(),
+          'If-Match': String(draft.revision),
+        },
+        body: JSON.stringify({ action, ...extra }),
+      });
+      setDraft(updated);
+    } catch (err) {
+      const code = err instanceof ApiRequestError ? err.code : '';
+      setDraftError(
+        code === 'stale_draft'
+          ? 'This draft is stale (ticket or policy changed). Generate a new draft instead.'
+          : code === 'stale_revision'
+            ? 'The draft changed since you loaded it. Reload before acting.'
+            : err instanceof ApiRequestError
+              ? err.message
+              : 'Decision failed. Please retry.',
+      );
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  async function onCopy() {
+    if (!draft) return;
+    setDraftBusy(true);
+    setDraftError('');
+    try {
+      const result = await apiFetch<{ text: string }>(`/api/v1/drafts/${draft.id}/copy`);
+      setCopiedText(result.text);
+    } catch (err) {
+      const code = err instanceof ApiRequestError ? err.code : '';
+      setDraftError(
+        code === 'stale_draft'
+          ? 'This draft is stale and cannot be copied. Generate a new draft.'
+          : code === 'not_approved'
+            ? 'Only the currently approved revision can be copied.'
+            : 'Copy failed. Please retry.',
+      );
+    } finally {
+      setDraftBusy(false);
+    }
+  }
 
   async function onGenerate() {
     setDraftBusy(true);
@@ -236,7 +295,72 @@ export default function TicketPage() {
                 </li>
               ))}
             </ul>
-            <p className="muted small">Review and copy controls arrive in Phase 4.</p>
+            {draft.stale ? (
+              <div className="alert" role="alert">
+                Stale: the ticket or a cited policy changed since this draft was generated. It cannot be approved or copied.
+              </div>
+            ) : null}
+            <h3>Review</h3>
+            <div className="field">
+              <label htmlFor="edit-text">Draft text (edit before approving)</label>
+              <textarea
+                id="edit-text"
+                rows={4}
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                disabled={draftBusy || draft.status === 'rejected' || draft.status === 'escalated'}
+              />
+            </div>
+            <p style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <button type="button" className="secondary" disabled={draftBusy} onClick={() => void postDecision('edit', { text: editText })}>
+                Save edit
+              </button>
+              <button type="button" disabled={draftBusy} onClick={() => void postDecision('approve')}>
+                Approve for copy
+              </button>
+              <button type="button" className="secondary" disabled={draftBusy} onClick={() => void postDecision('reject')}>
+                Reject
+              </button>
+              <button type="button" disabled={draftBusy} onClick={() => void onCopy()}>
+                Copy approved draft
+              </button>
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'end' }}>
+              <div className="field" style={{ marginBottom: 0, minWidth: 220 }}>
+                <label htmlFor="escalate-reason">Escalate reason</label>
+                <select id="escalate-reason" value={escalateReason} onChange={(e) => setEscalateReason(e.target.value)}>
+                  <option value="needs_human_judgement">Needs human judgement</option>
+                  <option value="customer_requested">Customer requested a person</option>
+                  <option value="ambiguous_policy">Ambiguous policy</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <button type="button" className="secondary" disabled={draftBusy} onClick={() => void postDecision('escalate', { reason_code: escalateReason })}>
+                Escalate to a person
+              </button>
+            </div>
+            {copiedText ? (
+              <div style={{ marginTop: '1rem' }}>
+                <div className="notice" role="status">
+                  Approved text below — paste it manually into your helpdesk. Muse never sends customer replies.
+                </div>
+                <textarea aria-label="Approved draft text to copy" readOnly rows={4} value={copiedText} style={{ width: '100%' }} />
+              </div>
+            ) : null}
+            {draft.decisions.length > 0 ? (
+              <>
+                <h3>Decision history</h3>
+                <ul>
+                  {draft.decisions.map((decision) => (
+                    <li key={decision.id}>
+                      <strong>{decision.action}</strong> — revision {decision.revision_before} → {decision.revision_after}
+                      {decision.reason_code ? ` (${decision.reason_code})` : ''} ·{' '}
+                      {new Date(decision.created_at).toLocaleString()}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
           </>
         ) : null}
       </section>
