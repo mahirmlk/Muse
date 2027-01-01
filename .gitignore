@@ -20,3 +20,11 @@ test-results/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+.uv-cache/
+.uv-tmp/
+.test-db/
+.migration-smoke.db
+services/api/.test-db/
+services/api/.migration-smoke.db
+services/api/muse_dev.db
+*.tsbuildinfo
