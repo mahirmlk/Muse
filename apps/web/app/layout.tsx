@@ -24,8 +24,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Link href="/inbox">Inbox</Link>
               <Link href="/knowledge">Knowledge</Link>
               <Link href="/review">Review</Link>
-              <span className="is-disabled" title="Arrives in Phase 5">Evaluations</span>
-              <span className="is-disabled" title="Arrives in Phase 5">Usage</span>
+              <Link href="/evaluations">Evaluations</Link>
+              <Link href="/usage">Usage</Link>
               <Link href="/login">Sign in</Link>
             </nav>
           </div>
