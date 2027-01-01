@@ -29,7 +29,11 @@ from app.muse.tickets import TicketIn, import_tickets
 
 router = APIRouter(prefix="/api/v1/connections/zendesk", tags=["zendesk"])
 
-FIXTURE_PATH = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "zendesk_tickets.jsonl"
+# Package-relative so the same path resolves in the repo and in the image
+# (module-level parents[4] crashed in Docker where /app/app/muse is shallow).
+FIXTURE_PATH = (
+    Path(__file__).resolve().parents[1] / "adapters" / "fixtures" / "zendesk_tickets.jsonl"
+)
 _MAX_PAGES = 20
 
 

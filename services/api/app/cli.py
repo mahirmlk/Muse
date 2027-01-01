@@ -93,6 +93,11 @@ def seed_demo() -> int:
                     )
                 )
                 created += 1
+            elif groups and not existing.groups:
+                # Backfill grants on databases seeded before groups existed.
+                existing.groups = list(groups)
+            # Flush under this membership's RLS context before rebinding.
+            db.flush()
         db.commit()
 
         # Demo corpus (Northwind only; Contoso stays empty to prove isolation).

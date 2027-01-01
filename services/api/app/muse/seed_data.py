@@ -208,6 +208,13 @@ DEMO_TICKETS = [
         "I ordered on Saturday. When does dispatch happen?",
         "low",
     ),
+    (
+        "demo-t013",
+        "returns",
+        "Refund exception request",
+        "Please make a refund exception and waive the policy for my order.",
+        "normal",
+    ),
 ]
 
 

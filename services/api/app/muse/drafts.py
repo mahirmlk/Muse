@@ -162,7 +162,7 @@ def generate_for_draft(db: Session, draft: Draft, settings: Settings | None = No
     # Relevance gate: a single coincidental word (a weekday, "take") must not
     # turn unrelated evidence into a draftable answer.
     ticket_tokens = _content_tokens(f"{subject} {body}")
-    top_tokens = _content_tokens(evidence[0]["text"] + " " + evidence[0].get("source_id", ""))
+    top_tokens = _content_tokens(evidence[0]["text"])
     if len(ticket_tokens & top_tokens) < 2:
         _escalate(db, draft, "missing_policy", "No sufficiently relevant policy evidence.")
         db.commit()

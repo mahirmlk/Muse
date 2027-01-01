@@ -80,8 +80,22 @@ def _tokens(text: str) -> list[str]:
 
 
 def chunk_paragraphs(body: str) -> list[str]:
+    """Paragraph chunks; a lone heading line merges into the next paragraph
+    (a heading by itself is not citable evidence)."""
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", body)]
-    return [p for p in paragraphs if p]
+    paragraphs = [p for p in paragraphs if p]
+    chunks: list[str] = []
+    pending_heading = ""
+    for paragraph in paragraphs:
+        if paragraph.startswith("#") and "\n" not in paragraph:
+            pending_heading = f"{pending_heading} {paragraph}".strip()
+            continue
+        text = f"{pending_heading}\n{paragraph}" if pending_heading else paragraph
+        chunks.append(text)
+        pending_heading = ""
+    if pending_heading:
+        chunks.append(pending_heading)
+    return chunks
 
 
 def build_index(db: Session, version: ArticleVersion) -> int:
