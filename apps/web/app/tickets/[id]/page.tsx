@@ -4,7 +4,13 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
-import { ApiRequestError, apiFetch, type TicketSummary } from '@/lib/api';
+import {
+  ApiRequestError,
+  apiFetch,
+  apiJson,
+  type RetrievalRun,
+  type TicketSummary,
+} from '@/lib/api';
 
 interface TicketDetail extends TicketSummary {
   versions: {
@@ -24,6 +30,28 @@ export default function TicketPage() {
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState('hybrid');
+  const [run, setRun] = useState<RetrievalRun | null>(null);
+  const [retrievalError, setRetrievalError] = useState('');
+  const [retrieving, setRetrieving] = useState(false);
+
+  async function onRetrieve() {
+    setRetrieving(true);
+    setRetrievalError('');
+    try {
+      const result = await apiJson<RetrievalRun>(`/api/v1/tickets/${id}/retrieval`, 'POST', { mode });
+      setRun(result);
+    } catch (err) {
+      setRun(null);
+      setRetrievalError(
+        err instanceof ApiRequestError && err.status === 403
+          ? 'Your role cannot run retrieval. Sign in as an operator or owner.'
+          : 'Retrieval failed. Please retry.',
+      );
+    } finally {
+      setRetrieving(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -79,6 +107,51 @@ export default function TicketPage() {
             <p className="muted small">Full text is hidden for viewer accounts. Operators in the ticket&apos;s support group can read it.</p>
           </>
         )}
+      </section>
+
+      <section className="card" aria-labelledby="evidence-heading">
+        <h2 id="evidence-heading">Policy evidence</h2>
+        <p className="muted small">
+          Candidates come only from currently published, in-date policies your groups can access.
+          Expired or restricted sources never appear.
+        </p>
+        <div className="field" style={{ maxWidth: 260 }}>
+          <label htmlFor="mode">Search mode</label>
+          <select id="mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+            <option value="lexical">Lexical (words)</option>
+            <option value="hybrid">Hybrid (words + meaning)</option>
+            <option value="vector">Meaning only</option>
+          </select>
+        </div>
+        <button type="button" onClick={() => void onRetrieve()} disabled={retrieving}>
+          {retrieving ? 'Searching…' : 'Retrieve evidence'}
+        </button>
+        {retrievalError ? <div className="alert" role="alert" style={{ marginTop: '1rem' }}>{retrievalError}</div> : null}
+        {run && run.evidence.length === 0 ? (
+          <p className="notice" style={{ marginTop: '1rem' }}>
+            No eligible policy evidence found. This ticket should escalate rather than guess.
+          </p>
+        ) : null}
+        {run && run.conflicting ? (
+          <p className="notice" style={{ marginTop: '1rem' }}>
+            Possible conflicting policies among the top candidates — verify carefully or escalate.
+          </p>
+        ) : null}
+        {run?.evidence.map((item) => (
+          <article key={item.chunk_id} style={{ borderTop: '1px solid var(--line)', paddingTop: '0.8rem', marginTop: '0.8rem' }}>
+            <p style={{ marginBottom: '0.25rem' }}>
+              <strong>#{item.rank} {item.anchor}</strong>{' '}
+              <span className="pill pill-neutral">{item.channel}</span>{' '}
+              <span className="muted small">score {item.score.toFixed(2)}</span>
+            </p>
+            <p className="muted small" style={{ marginBottom: '0.25rem' }}>
+              {item.title} · v{item.version_no}
+              {item.valid_from ? ` · from ${new Date(item.valid_from).toLocaleDateString()}` : ''}
+              {item.valid_to ? ` · to ${new Date(item.valid_to).toLocaleDateString()}` : ''}
+            </p>
+            <p style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{item.text}</p>
+          </article>
+        ))}
       </section>
 
       <section className="card" aria-labelledby="draft-heading">

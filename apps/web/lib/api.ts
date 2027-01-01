@@ -110,6 +110,8 @@ export interface ArticleVersionSummary {
   valid_from: string | null;
   valid_to: string | null;
   body: string | null;
+  index_status: string;
+  chunk_count: number;
   created_at: string;
 }
 
@@ -127,6 +129,29 @@ export interface ArticleSummary {
   checksum: string | null;
   updated_at: string;
   versions: ArticleVersionSummary[];
+}
+
+export interface RetrievalRun {
+  id: string;
+  ticket_id: string;
+  ticket_version_id: string;
+  mode: string;
+  locale: string;
+  created_at: string;
+  conflicting: boolean;
+  evidence: {
+    chunk_id: string;
+    anchor: string;
+    rank: number;
+    score: number;
+    channel: string;
+    source_id: string;
+    title: string;
+    version_no: number;
+    valid_from: string | null;
+    valid_to: string | null;
+    text: string;
+  }[];
 }
 
 export interface SessionPayload {

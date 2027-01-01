@@ -147,7 +147,7 @@ export default function KnowledgePage() {
           <ul>
             {article.versions.map((version) => (
               <li key={version.id}>
-                v{version.version_no} — {version.status}
+                v{version.version_no} — {version.status} · indexing: {version.index_status} ({version.chunk_count} paragraphs)
                 {version.valid_to ? ` — valid to ${new Date(version.valid_to).toLocaleDateString()}` : ''}
                 {version.status === 'draft' ? (
                   <> {' '}<button type="button" className="secondary" disabled={busy} onClick={() => void onPublish(article, version.id)}>Publish v{version.version_no}</button></>
