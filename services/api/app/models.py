@@ -64,6 +64,9 @@ class Membership(Base):
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     role: Mapped[str] = mapped_column(String(20), default="viewer")  # owner|operator|viewer
+    # Support-group grants. Owners bypass group checks; other roles need an
+    # intersection with a record's groups (fail closed when empty).
+    groups: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     user: Mapped[User] = relationship(back_populates="memberships")
@@ -168,3 +171,87 @@ class AuditEvent(Base):
     resource_id: Mapped[str] = mapped_column(String(80), default="")
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Article(Base):
+    """Approved policy container. Published versions are immutable."""
+
+    __tablename__ = "articles"
+    __table_args__ = (UniqueConstraint("workspace_id", "source_id", name="uq_article_ws_source"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    source_id: Mapped[str] = mapped_column(String(200), index=True)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    locale: Mapped[str] = mapped_column(String(20), default="en")
+    current_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ArticleVersion(Base):
+    __tablename__ = "article_versions"
+    __table_args__ = (UniqueConstraint("article_id", "version_no", name="uq_article_version_no"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    article_id: Mapped[str] = mapped_column(ForeignKey("articles.id"), index=True)
+    version_no: Mapped[int] = mapped_column(Integer)
+    body_text: Mapped[str] = mapped_column(Text)
+    checksum: Mapped[str] = mapped_column(String(64))
+    group_ids: Mapped[list] = mapped_column(JSON, default=list)
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(20), default="draft", index=True
+    )  # draft|published|retired
+    publication_actor: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "external_id", name="uq_ticket_ws_external"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    external_id: Mapped[str] = mapped_column(String(200), index=True)
+    topic: Mapped[str] = mapped_column(String(80), default="", index=True)
+    urgency: Mapped[str] = mapped_column(String(20), default="normal", index=True)
+    locale: Mapped[str] = mapped_column(String(20), default="en")
+    # Review state lives on the draft (Phase 3+); tickets keep a coarse flag
+    # so the inbox can filter before any draft exists.
+    review_status: Mapped[str] = mapped_column(String(30), default="new", index=True)
+    current_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class TicketVersion(Base):
+    """Immutable content revision. Requester ref kept apart from text."""
+
+    __tablename__ = "ticket_versions"
+    __table_args__ = (UniqueConstraint("ticket_id", "revision", name="uq_ticket_version_rev"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body_redacted: Mapped[str] = mapped_column(Text)
+    locale: Mapped[str] = mapped_column(String(20), default="en")
+    group_ids: Mapped[list] = mapped_column(JSON, default=list)
+    requester_ref: Mapped[str] = mapped_column(String(200), default="")
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checksum: Mapped[str] = mapped_column(String(64))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
