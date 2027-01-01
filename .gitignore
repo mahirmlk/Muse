@@ -1,0 +1,22 @@
+# Muse | local secrets and build artifacts (never commit private values)
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+*.db
+*.sqlite3
+node_modules/
+.next/
+out/
+dist/
+playwright-report/
+test-results/
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
