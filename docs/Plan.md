@@ -56,7 +56,10 @@ Add redaction, model budget reservation, structured responses, reference checks 
 
 **Pass when** An invented citation, provider timeout and blocked topic all become reviewable cases.
 
-- [ ] Reviewed diff, passing tests and evidence recorded.
+- [x] Reviewed diff, passing tests and evidence recorded.
+  - Backend: `uv run pytest` 30 passed (Phase 3: covered draft with cited claims, Idempotency-Key replay/conflict, blocked-action and missing-policy escalations, invented-citation + unsupported-claim validation, provider-timeout escalation, budget/price-table block, email redaction, viewer/cross-workspace denial, same-topic-only conflict detection); Ruff/mypy clean; Alembic 0005 smoke ok.
+  - Demo smoke (seeded corpus): `demo-t001` generates an awaiting-review draft citing `shipping-window-v1-p2` ("two business days"). Lexical ranking fixes this round: stopwords filtered, crude stemming, subject/title boost (stopword “is” previously outscored “dispatch”).
+  - Web: lint/tsc/unit/build pass; ticket page generates via outbox job with polling, shows fixture label, claims+citations, escalation reasons. Real-browser Phase 3 journey unverified this round.
 
 ## 4. Add human decisions and helpdesk sync
 
