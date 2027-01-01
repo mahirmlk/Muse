@@ -160,7 +160,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # -- health -----------------------------------------------------------
     @app.get("/health/live")
     def live() -> dict:
-        return {"status": "ok", "service": settings.app_slug}
+        return {
+            "status": "ok",
+            "service": settings.app_slug,
+            "integration_mode": settings.integration_mode,
+        }
 
     @app.get("/health/ready")
     def ready() -> JSONResponse:

@@ -15,13 +15,14 @@ def _enqueue_due_syncs() -> int:
     from sqlalchemy import select
 
     from app.db import SessionLocal
-    from app.jobs.worker import enqueue
+    from app.jobs.worker import bind_system_context, enqueue
     from app.models import Connection
 
     settings = get_settings()
     now = datetime.now(UTC)
     enqueued = 0
     with SessionLocal() as db:
+        bind_system_context(db)
         conns = db.scalars(select(Connection).where(Connection.provider == "zendesk")).all()
         for conn in conns:
             config = dict(conn.config or {})

@@ -2,7 +2,7 @@
 
 Usage (from services/api):
     uv run python -m app.cli seed-demo
-    uv run python -m app.cli create-user EMAIL PASSWORD WORKSPACE_SLUG ROLE
+    uv run python -m app.cli create-user EMAIL PASSWORD WORKSPACE_SLUG ROLE [GROUPS_CSV]
 """
 
 from __future__ import annotations
@@ -136,8 +136,15 @@ def seed_demo() -> int:
     return 0
 
 
-def create_user(email: str, password: str, workspace_slug: str, role: str) -> int:
-    _guard_local_fixture("create-user")
+def create_user(
+    email: str,
+    password: str,
+    workspace_slug: str,
+    role: str,
+    groups: list[str] | None = None,
+) -> int:
+    # Operator bootstrap, not signup: runs only with shell access to the
+    # deployment, so it is allowed in every mode (HTTP signup stays off).
     init_db()
     with SessionLocal() as db:
         ws, name = None, workspace_slug
@@ -162,9 +169,18 @@ def create_user(email: str, password: str, workspace_slug: str, role: str) -> in
             )
         )
         if membership is None:
-            db.add(Membership(workspace_id=ws.id, user_id=user.id, role=role))
+            db.add(
+                Membership(
+                    workspace_id=ws.id,
+                    user_id=user.id,
+                    role=role,
+                    groups=list(groups or []),
+                )
+            )
+        workspace_id = str(ws.id)
         db.commit()
     print(f"user {email} ready in workspace {workspace_slug} as {role}")
+    print(f"workspace_id: {workspace_id}")
     return 0
 
 
@@ -172,15 +188,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="muse")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("seed-demo", help="seed two isolated demo workspaces (local fixture only)")
-    cu = sub.add_parser("create-user", help="create a local fixture user")
+    cu = sub.add_parser("create-user", help="bootstrap a user (operator CLI, any mode)")
     cu.add_argument("email")
     cu.add_argument("password")
     cu.add_argument("workspace_slug")
     cu.add_argument("role", choices=["owner", "operator", "viewer"])
+    cu.add_argument("groups", nargs="?", default=None, help="comma-separated support groups")
     args = parser.parse_args(argv)
     if args.command == "seed-demo":
         return seed_demo()
-    return create_user(args.email, args.password, args.workspace_slug, args.role)
+    groups = [g.strip() for g in args.groups.split(",") if g.strip()] if args.groups else None
+    return create_user(args.email, args.password, args.workspace_slug, args.role, groups)
 
 
 if __name__ == "__main__":

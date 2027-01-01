@@ -32,6 +32,25 @@ def register(kind: str, handler: Handler) -> None:
     HANDLERS[kind] = handler
 
 
+def bind_system_context(db: Session) -> None:
+    """Mark this transaction as system dispatch (worker/scheduler only).
+
+    Migration 0008 lets ``app.system='1'`` transactions see ``job_outbox``
+    and ``connections`` rows across workspaces so the worker can claim due
+    jobs. Handlers still re-bind the job's workspace before tenant work.
+    Request handlers never set this flag.
+    """
+    try:
+        dialect = db.get_bind().dialect.name
+    except Exception:  # noqa: BLE001 - no bind yet; nothing to mark
+        return
+    if dialect != "postgresql":
+        return
+    from sqlalchemy import text
+
+    db.execute(text("SELECT set_config('app.system', '1', true)"))
+
+
 def enqueue(
     db: Session,
     kind: str,
@@ -55,6 +74,7 @@ def enqueue(
 
 
 def _claim_one(db: Session) -> JobOutbox | None:
+    bind_system_context(db)
     now = datetime.now(UTC)
     stmt = (
         select(JobOutbox)
@@ -102,6 +122,7 @@ def run_once(db: Session) -> bool:
         db.commit()
     except Exception as exc:  # noqa: BLE001 - record and retry with backoff
         db.rollback()
+        bind_system_context(db)
         fresh = db.get(JobOutbox, job.id)
         if fresh is not None:
             fresh.last_error = str(exc)[:500]
@@ -129,8 +150,18 @@ def run_once(db: Session) -> bool:
 
 def main() -> None:
     logging.basicConfig(level=get_settings().log_level)
-    from app.db import SessionLocal  # deferred: registers app on import paths
+    import app.jobs.worker as canonical
+    import app.main  # noqa: F401  (building the app registers job handlers)
 
+    # ``python -m app.jobs.worker`` runs this file as ``__main__``, a
+    # separate module instance from ``app.jobs.worker`` — handlers
+    # registered themselves on the canonical module. Sync them across.
+    HANDLERS.update(canonical.HANDLERS)
+
+    from app.db import SessionLocal
+
+    if not HANDLERS:
+        raise SystemExit("worker has no registered handlers; refusing to idle")
     log.info("worker started; handlers=%s", sorted(HANDLERS))
     while True:
         with SessionLocal() as db:
