@@ -116,7 +116,7 @@ frontend fully wired to real APIs (no mock data). Details and blockers in
 - [x] Pooled-Postgres handling: bare `postgresql://` DSNs normalized to psycopg3; PgBouncer/Neon pooled endpoints use NullPool with prepared statements disabled.
 - [x] Container-only worker bugs fixed by rehearsal: refresh-after-commit under RLS (re-bind context, 8 sites), worker handler registration on the standalone process (dual-module sync + fail-fast), and cross-workspace job claim/scan visibility via migration `0008` (`app.system` flag, worker/scheduler only).
 - [x] Docker rehearsal on fresh Postgres to `0008`: operator smoke passes in fixture mode (article → index → ticket → hybrid retrieval → draft → approve → copy); Playwright journeys pass with staging accounts; backend gate green (53 tests).
-- [ ] Hosted Neon migration + sandbox paid proof. Blocked on two operator actions: the pooled Neon hostname in `.env` does not resolve in DNS (re-copy from the Neon console), and the OpenAI account reports `credit_balance_exhausted` (add credits). Commands are ready in [Staging.md](Staging.md).
+- [ ] Hosted Neon migration + sandbox paid proof. Staging branch created via Neon CLI and its DSNs are in `.env`; blocked on two operator actions: this network's router DNS returns NXDOMAIN for Neon compute hosts (set a public resolver on the adapter or use a hotspot), and the OpenAI account reports `credit_balance_exhausted` (add credits). Commands are ready in [Staging.md](Staging.md).
 
 ## Continue with Codex
 

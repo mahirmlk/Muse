@@ -6,14 +6,22 @@ Hosted cutover is blocked on two operator actions — do those first.
 
 ## Blockers (operator action required)
 
-1. **Neon DSN hostname does not resolve.** The pooled endpoint host in
-   `.env` (`DATABASE_URL`) returns NXDOMAIN from both the host and a
-   container, while `console.neon.tech` resolves normally — the endpoint
-   name itself does not exist in public DNS (wrong copy, or the
-   project/branch was deleted). Fix: in the Neon console open the project →
-   Connect → copy a fresh **pooled** connection string for `DATABASE_URL`
-   and the **direct** (non-`-pooler`) string for `MIGRATION_DATABASE_URL`.
-   Verify with `Resolve-DnsName <host>` before pasting.
+1. **Router DNS blocks Neon compute hosts.** `.env` now carries the
+   `staging` branch DSNs — branch `br-floral-sun-brie2k88` (compute
+   `ep-broad-mud-bri2ovzh`) on project `Muse` (`shy-bread-41922336`),
+   created via the authenticated Neon CLI; pooled → `DATABASE_URL`,
+   direct → `MIGRATION_DATABASE_URL`. Both staging hosts **and** the
+   production branch's endpoint return NXDOMAIN from this machine's
+   resolver (router `192.168.29.1`), while `neon.tech` apex/console
+   resolve and the hosts file has no Neon entries: the network's DNS
+   filters `ep-*.aws.neon.tech` compute hosts. The DSNs themselves are
+   correct (the original production DSN was too). Fix on this machine:
+   set a public resolver on the network adapter (Windows Settings →
+   Network → adapter → DNS → Manual, e.g. `1.1.1.1` or `8.8.8.8`), run
+   `ipconfig /flushdns`, and confirm
+   `Resolve-DnsName ep-broad-mud-bri2ovzh.c-6.ap-southeast-1.aws.neon.tech`
+   returns a record — or use a phone hotspot/VPN. Do not work around
+   this in code.
 2. **OpenAI account has no credits.** A real embeddings call returned
    `429 insufficient_quota` / `credit_balance_exhausted` ("You have no
    credits remaining"). The key itself is valid (models-list HTTP 200,
