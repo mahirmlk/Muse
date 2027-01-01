@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import ApiError, WorkspaceCtx, csrf_protect, require_workspace
-from app.models import Article, ArticleVersion
+from app.models import Article, ArticleVersion, Chunk
 from app.muse import audit
 from app.muse.pagination import paginate
 
@@ -92,6 +92,12 @@ def serialize_article(db: Session, article: Article, include_body_role: str) -> 
                 "body": v.body_text
                 if (v.status == "published" or include_body_role in {"owner", "operator"})
                 else None,
+                "index_status": v.index_status,
+                "indexed_at": v.indexed_at.isoformat() if v.indexed_at else None,
+                "chunk_count": db.scalar(
+                    select(func.count(Chunk.id)).where(Chunk.article_version_id == v.id)
+                )
+                or 0,
                 "created_at": v.created_at.isoformat(),
             }
             for v in versions
@@ -182,9 +188,20 @@ def publish_article(
         return article
     version.status = "published"
     version.publication_actor = ctx.user.id
+    version.index_status = "pending"
     article.current_version_id = version.id
     article.revision += 1
-    # Phase 2: enqueue indexing here and publish only after ingestion succeeds.
+    # Indexing runs in the worker; retrieval only serves index-ready chunks.
+    # Domain row + outbox row commit together (one transaction).
+    from app.jobs.worker import enqueue
+
+    enqueue(
+        db,
+        "article.index",
+        {"article_version_id": version.id},
+        workspace_id=ctx.workspace_id,
+        idempotency_key=f"index:{version.id}",
+    )
     audit.record(db, "article.publish", ctx.workspace_id, ctx.user.id, "article", article.id)
     db.commit()
     db.refresh(article)
