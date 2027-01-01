@@ -18,10 +18,11 @@ const STATUSES = ['', 'new', 'awaiting_review', 'escalated', 'approved', 'reject
 
 function formatWhen(value: string | null): string {
   if (!value) return 'never';
+  // Note: dateStyle+timeStyle+timeZoneName together throw in some ICU
+  // builds; the label already says times are shown in local time.
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: 'medium',
     timeStyle: 'medium',
-    timeZoneName: 'short',
   }).format(new Date(value));
 }
 

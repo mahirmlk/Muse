@@ -105,6 +105,8 @@ services:
     build:
       context: ./apps/web
       dockerfile: Dockerfile
+      args:
+        API_ORIGIN: http://api:8000
     environment:
       API_ORIGIN: http://api:8000
     ports:

@@ -9,7 +9,10 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+# Rewrites are baked at build time: the default targets the Compose service
+# name. Host `pnpm build` runs keep the localhost default from next.config.
+ARG API_ORIGIN=http://api:8000
+ENV NEXT_TELEMETRY_DISABLED=1 API_ORIGIN=$API_ORIGIN
 # Invoke Next directly: `pnpm build` would re-verify/reinstall deps from the
 # copied node_modules and fail the image build.
 RUN ./node_modules/.bin/next build
