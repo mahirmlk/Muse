@@ -72,6 +72,17 @@ DEMO_ARTICLES = [
         "valid_to": "2027-01-01T00:00:00Z",
     },
     {
+        "source_id": "shipping-window-2025-expired",
+        "title": "Shipping windows (2025, expired)",
+        "body": (
+            "# Shipping windows (2025)\n\n"
+            "Dispatch took five business days under the 2025 schedule. This page "
+            "expired on 2025-12-31 and must never support current answers."
+        ),
+        "valid_from": "2025-01-01T00:00:00Z",
+        "valid_to": "2025-12-31T00:00:00Z",
+    },
+    {
         "source_id": "billing-cycles",
         "title": "Billing cycles",
         "body": (
@@ -215,6 +226,20 @@ def seed_workspace_content(db: Session, workspace_id: str, actor_user_id: str) -
         db.flush()
         article.current_version_id = version.id
         created_articles += 1
+    db.flush()
+
+    # Index every published-but-unindexed demo version (same code path as the worker).
+    from app.muse.retrieval import build_index
+
+    pending_versions = db.scalars(
+        select(ArticleVersion).where(
+            ArticleVersion.workspace_id == workspace_id,
+            ArticleVersion.status == "published",
+            ArticleVersion.index_status == "none",
+        )
+    ).all()
+    for pending in pending_versions:
+        build_index(db, pending)
     db.flush()
 
     from app.deps import WorkspaceCtx
