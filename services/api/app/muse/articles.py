@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import bind_context, get_db
 from app.deps import ApiError, WorkspaceCtx, csrf_protect, require_workspace
 from app.models import Article, ArticleVersion, Chunk
 from app.muse import audit
@@ -163,6 +163,7 @@ def create_article(db: Session, ctx: WorkspaceCtx, payload: ArticleIn) -> Articl
         {"version_no": version.version_no},
     )
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(article)
     return article
 
@@ -204,6 +205,7 @@ def publish_article(
     )
     audit.record(db, "article.publish", ctx.workspace_id, ctx.user.id, "article", article.id)
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(article)
     return article
 
@@ -226,6 +228,7 @@ def retire_article(
     article.revision += 1
     audit.record(db, "article.retire", ctx.workspace_id, ctx.user.id, "article", article.id)
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(article)
     return article
 

@@ -69,6 +69,7 @@ def _get_or_create_set(db: Session, ctx: WorkspaceCtx) -> EvalSet:
     )
     db.add(eval_set)
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(eval_set)
     return eval_set
 
@@ -207,6 +208,7 @@ def run_evaluation(db: Session, ctx: WorkspaceCtx, payload: RunIn) -> EvalRun:
         {"label": payload.label, "mode": payload.retrieval_mode},
     )
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(run)
     return run
 

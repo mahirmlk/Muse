@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import bind_context, get_db
 from app.deps import ApiError, WorkspaceCtx, csrf_protect, require_workspace
 from app.models import Decision, Draft, Ticket
 from app.muse import audit
@@ -126,6 +126,7 @@ def record_decision(
         {"action": payload.action},
     )
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(draft)
     return draft
 

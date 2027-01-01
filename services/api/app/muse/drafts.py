@@ -296,6 +296,7 @@ def generate_for_draft(db: Session, draft: Draft, settings: Settings | None = No
         {"decision": "draft"},
     )
     db.commit()
+    bind_context(db, workspace_id=draft.workspace_id, user_id=draft.created_by)
     db.refresh(draft)
     return draft
 
@@ -470,6 +471,7 @@ def create_draft_request(
     )
     audit.record(db, "draft.request", ctx.workspace_id, ctx.user.id, "draft", draft.id)
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(draft)
     return draft, job, True
 

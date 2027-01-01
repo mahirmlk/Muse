@@ -352,6 +352,7 @@ def run_retrieval(
         {"mode": mode, "evidence": len(ranked)},
     )
     db.commit()
+    bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
     db.refresh(run)
     _ = settings
     return run
