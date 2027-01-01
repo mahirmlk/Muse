@@ -336,6 +336,8 @@ class Draft(Base):
     decision: Mapped[str] = mapped_column(String(20), default="")  # draft|escalate
     topic: Mapped[str] = mapped_column(String(80), default="")
     reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    current_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     claims: Mapped[list] = mapped_column(JSON, default=list)
     reason_code: Mapped[str] = mapped_column(String(60), default="")
     reason_text: Mapped[str] = mapped_column(Text, default="")
@@ -381,3 +383,23 @@ class UsageRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class Decision(Base):
+    """Human review action with before/after text (history kept separate)."""
+
+    __tablename__ = "decisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(ForeignKey("drafts.id"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
+    actor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    action: Mapped[str] = mapped_column(String(20), index=True)  # edit|approve|reject|escalate
+    revision_before: Mapped[int] = mapped_column(Integer, default=1)
+    revision_after: Mapped[int] = mapped_column(Integer, default=1)
+    text_before: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text_after: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason_code: Mapped[str] = mapped_column(String(60), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
