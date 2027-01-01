@@ -1,0 +1,12 @@
+#!/bin/sh
+# Web gate: frozen pnpm install, lint, type-check, unit tests, production build.
+set -eu
+cd "$(dirname "$0")/../apps/web"
+
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm exec tsc --noEmit
+pnpm test
+pnpm build
+
+echo "check-web: ok"

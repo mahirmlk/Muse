@@ -1,0 +1,21 @@
+#!/bin/sh
+# Backend gate: frozen uv lock, Ruff, format, mypy, pytest, migration smoke.
+set -eu
+cd "$(dirname "$0")/../services/api"
+
+uv sync --frozen --extra dev
+uv run ruff check app tests
+uv run ruff format --check app tests
+uv run mypy app
+uv run pytest -q -p no:cacheprovider
+
+rm -f .migration-smoke.db
+MIGRATION_DATABASE_URL="sqlite:///./.migration-smoke.db" \
+DATABASE_URL="sqlite:///./.migration-smoke.db" \
+  uv run alembic upgrade head
+MIGRATION_DATABASE_URL="sqlite:///./.migration-smoke.db" \
+DATABASE_URL="sqlite:///./.migration-smoke.db" \
+  uv run alembic downgrade base
+rm -f .migration-smoke.db
+
+echo "check-backend: ok"

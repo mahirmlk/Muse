@@ -1,0 +1,11 @@
+#!/bin/sh
+# Browser gate: boot the Compose stack, seed fixture data, run Playwright.
+# Requires Playwright browsers: (cd apps/web && pnpm exec playwright install chromium)
+set -eu
+cd "$(dirname "$0")/.."
+
+docker compose up -d --wait db redis migrate api worker scheduler web
+docker compose exec -T api python -m app.cli seed-demo
+(cd apps/web && pnpm exec playwright test --config=playwright.config.ts)
+
+echo "test-e2e: ok"
