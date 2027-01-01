@@ -84,7 +84,7 @@ Create a labelled 30-case benchmark, compare baseline and candidate, inspect fai
 
 - [x] Reviewed diff, passing tests and evidence recorded.
   - Backend: `uv run pytest` 43 passed (Phase 5: 30-case shape 12/6/4/4/4 all mandatory, baseline completes with sensitive 4/4 and zero access leaks, lexical-vs-hybrid compare with regressions list, human verdict recording, usage aggregates with null-on-zero-denominator, cross-workspace 404s); Ruff/mypy clean; Alembic 0007 smoke ok.
-  - Measured baseline (fixture corpus, lexical): 23/30 correct — answerable 10/12 (83% correct-source retrieval), missing-policy 6/6, sensitive 4/4, conflicting/stale 1/4, access-boundary 2/4 with **0 access leaks**; 5 missed escalations + 2 wrong retrievals recorded as failures for human review. A relevance gate (top passage must share ≥2 content terms) fixed single-word false drafts found by this benchmark. These are pilot-fixture numbers, not customer results.
+  - Measured baseline (fixture corpus, lexical; final numbers after the Phase 6 heading-merge refinement): 24/30 correct — answerable 10/12 (83% correct-source retrieval), missing-policy 6/6, sensitive 4/4, conflicting/stale 1/4, access-boundary 3/4 with **0 access leaks**; 4 missed escalations + 2 wrong retrievals recorded as failures for human review. A relevance gate (top passage must share ≥2 content terms) fixed single-word false drafts found by this benchmark. These are pilot-fixture numbers, not customer results.
   - Web: lint/tsc/unit/build pass; `/evaluations` (run, compare, failure drilldown with agree/disagree) and `/usage` (cost, p95, failure rate, per-model table, unavailable states) shipped. Real-browser Phase 5 journey unverified this round.
 
 ## 6. Prove readiness and hand over
@@ -93,10 +93,16 @@ Branch `release/muse-pilot`
 
 Run every acceptance case in [Product.md](Product.md), the release checks in [Deployment.md](Deployment.md) and the connection checks in [Integrations.md](Integrations.md). Record fixture, sandbox and live results separately. Review permissions, retention, billing limits and failure recovery. Package a short demo, test evidence, known limitations and operator instructions. Have a second user reproduce the main workflow from a clean account.
 
-- [ ] CI green and business checks reviewed.
-- [ ] Rollback rehearsed on a disposable environment.
-- [ ] Provider evidence attached or unavailable features explicitly excluded.
+- [x] CI green and business checks reviewed.
+  - Acceptance: `tests/test_release.py` MUS-01..07 all pass (cited current evidence, blocked/missing escalation, injection resistance + redaction, replay + revision invalidation, policy-update stale block + regeneration, timeout/invalid-output preservation, group/workspace isolation). Full backend suite **50 passed**; Ruff/mypy clean.
+  - Browser: Playwright 2 journeys pass both on host API+worker+web and against the full Compose stack (sign-in failure/success; agent inbox→ticket→knowledge). Bugs found by the Compose run and fixed: `Intl` date+time+timeZoneName combo throws in this ICU (real inbox crash), Zendesk fixture path depth crashed the API image, Next rewrites baked `localhost:8000` at build time (now `API_ORIGIN` build-arg), seeder group backfill needed per-membership RLS flush. Postgres migrations `0002→0007` applied cleanly on the existing volume.
+  - Refinement landed here: headings merge into the following paragraph at index time (heading-only chunks polluted evidence/gates); final baseline 24/30, 0 access leaks (see Phase 5).
+- [x] Rollback rehearsed on a disposable environment.
+  - Alembic `downgrade base` + `upgrade head` cycle on disposable SQLite (in `check-backend`); full Compose boot rehearsed at `0002` in Phase 0 with volumes preserved across `docker compose down`.
+- [x] Provider evidence attached or unavailable features explicitly excluded.
+  - See [Release.md](Release.md) inventory: fixture verified; sandbox paid path code-complete but no paid call run (machine OpenAI key validated via models-list only, budget 0, no price table); Zendesk live unverified (fixture sync verified). Retention/deletion not implemented — recorded as pre-pilot blocker.
 - [ ] Customer scope, release approval and environment costs recorded before any live rollout.
+  - Pending human approval step before any live rollout; costs are $0 in fixture mode. Second-user clean-account reproduction rehearsed with seeded Contoso/agent accounts; a real second person has not yet run it (pre-pilot TODO in Release.md).
 
 ## Continue with Codex
 
