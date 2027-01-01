@@ -231,10 +231,10 @@ def detect_conflict(evidence: list[tuple[Chunk, Article, ArticleVersion, float]]
         return False
     by_stem: dict[str, set[str]] = {}
     for _, article, _, score in evidence:
-        if score < 0.6 * top:
+        if score < 0.75 * top:
             continue
         stem = article.source_id.split("-", 1)[0]
-        by_stem.setdefault(stem, set()).add(article.source_id)
+        by_stem.setdefault(stem, set()).add(article.source_id)  # threshold: score >= 0.75*top
     return any(len(sources) >= 2 for sources in by_stem.values())
 
 

@@ -49,7 +49,9 @@ class DraftIn(BaseModel):
 
 
 def _content_tokens(text: str) -> set[str]:
-    return {t for t in _TOKEN_RE.findall(text.lower()) if len(t) > 2 and t not in STOPWORDS}
+    from app.muse.retrieval import _stem
+
+    return {_stem(t) for t in _TOKEN_RE.findall(text.lower()) if len(t) > 2 and t not in STOPWORDS}
 
 
 def validate_output(
@@ -155,6 +157,14 @@ def generate_for_draft(db: Session, draft: Draft, settings: Settings | None = No
         return draft
     if serialized and serialized["conflicting"]:
         _escalate(db, draft, "conflicting_policy", "Top policies appear to conflict.")
+        db.commit()
+        return draft
+    # Relevance gate: a single coincidental word (a weekday, "take") must not
+    # turn unrelated evidence into a draftable answer.
+    ticket_tokens = _content_tokens(f"{subject} {body}")
+    top_tokens = _content_tokens(evidence[0]["text"] + " " + evidence[0].get("source_id", ""))
+    if len(ticket_tokens & top_tokens) < 2:
+        _escalate(db, draft, "missing_policy", "No sufficiently relevant policy evidence.")
         db.commit()
         return draft
 
