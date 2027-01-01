@@ -26,8 +26,23 @@ class Base(DeclarativeBase):
 
 
 def _engine_for(url: str):
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args, pool_pre_ping=True, future=True)
+    if url.startswith("sqlite"):
+        return create_engine(
+            url,
+            connect_args={"check_same_thread": False},
+            pool_pre_ping=True,
+            future=True,
+        )
+    kwargs: dict = {"pool_pre_ping": True, "future": True}
+    if "-pooler" in url:
+        # PgBouncer pooled endpoint (e.g. Neon): server connections are
+        # shared across clients, so client-side pooling and prepared
+        # statements both break. Use NullPool and disable prepares.
+        from sqlalchemy.pool import NullPool
+
+        kwargs["poolclass"] = NullPool
+        kwargs["connect_args"] = {"prepare_threshold": None}
+    return create_engine(url, **kwargs)
 
 
 _settings = get_settings()

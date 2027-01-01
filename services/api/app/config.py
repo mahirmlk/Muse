@@ -134,11 +134,22 @@ class Settings(BaseSettings):
             f"@{self.db_host}:{self.db_port}/{self.postgres_db}"
         )
 
+    @staticmethod
+    def _normalize_postgres_url(url: str) -> str:
+        """Hosted providers (Neon etc.) hand out bare postgresql:// DSNs.
+
+        SQLAlchemy would pick the psycopg2 dialect for those; pin psycopg3.
+        """
+        for prefix in ("postgresql://", "postgres://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix) :]
+        return url
+
     @property
     def sqlalchemy_url(self) -> str:
         """Runtime DSN: explicit DATABASE_URL wins, else split vars, else SQLite."""
         if self.database_url:
-            return self.database_url
+            return self._normalize_postgres_url(self.database_url)
         if self.postgres_password and self.db_runtime_password:
             return self._postgres_dsn(self.db_runtime_user, self.db_runtime_password)
         return "sqlite:///./muse_dev.db"
@@ -146,7 +157,7 @@ class Settings(BaseSettings):
     @property
     def migration_url(self) -> str:
         if self.migration_database_url:
-            return self.migration_database_url
+            return self._normalize_postgres_url(self.migration_database_url)
         if self.postgres_password:
             return self._postgres_dsn(self.postgres_user, self.postgres_password)
         return self.sqlalchemy_url
