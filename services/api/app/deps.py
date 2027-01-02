@@ -7,7 +7,7 @@ be distinguished from a missing one (docs/Architecture.md HTTP contract).
 from __future__ import annotations
 
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
 from sqlalchemy import select
@@ -47,10 +47,16 @@ def current_session(request: Request, db: Session = Depends(get_db)) -> DbSessio
     if not token:
         raise ApiError(401, "unauthenticated", "Sign-in required.")
     row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
-    if row is None or row.revoked_at is not None or _aware(row.expires_at) < datetime.now(UTC):
+    now = datetime.now(UTC)
+    if row is None or row.revoked_at is not None or _aware(row.expires_at) < now:
         raise ApiError(401, "unauthenticated", "Sign-in required.")
-    row.last_seen_at = datetime.now(UTC)
-    db.commit()
+    # Throttle the last_seen write: committing on every request turned
+    # each authenticated GET into a database write (and a commit boundary
+    # inside the caller's transaction). Once a minute is plenty for an
+    # idle-expiry signal that nothing currently consumes.
+    if now - _aware(row.last_seen_at) >= timedelta(seconds=60):
+        row.last_seen_at = now
+        db.commit()
     return row
 
 

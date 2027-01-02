@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+
 from app.config import Settings
 from app.db import SessionLocal
 from app.models import JobOutbox, MagicLink
@@ -315,6 +317,44 @@ def test_settings_reject_out_of_range_numbers():
         raise AssertionError(f"Settings accepted out-of-range {kwargs}")
     ok = Settings(_env_file=None, app_env="local", session_ttl_minutes=480)
     assert ok.session_ttl_minutes == 480
+
+
+def test_session_last_seen_write_is_throttled():
+    from app.models import Session as DbSession
+
+    make_workspace("ws-a")
+    user = make_user(unique_email("seen"), "ws-a", "operator")
+    c = login_client(user.email)
+    token = c.cookies.get("muse_session")
+    assert token
+
+    def _last_seen():
+        with SessionLocal() as db:
+            row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+            assert row is not None
+            return row.last_seen_at
+
+    with SessionLocal() as db:
+        row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+        assert row is not None
+        recent = datetime.now(UTC) - timedelta(seconds=30)
+        row.last_seen_at = recent
+        db.commit()
+    assert c.get("/api/v1/auth/me").status_code == 200
+    stored = _last_seen()
+    stored_aw = stored if stored.tzinfo else stored.replace(tzinfo=UTC)
+    assert abs((stored_aw - recent).total_seconds()) < 2
+
+    with SessionLocal() as db:
+        row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+        assert row is not None
+        stale = datetime.now(UTC) - timedelta(seconds=120)
+        row.last_seen_at = stale
+        db.commit()
+    assert c.get("/api/v1/auth/me").status_code == 200
+    stored = _last_seen()
+    stored_aw = stored if stored.tzinfo else stored.replace(tzinfo=UTC)
+    assert stored_aw > stale + timedelta(seconds=60)
 
 
 def test_fixture_mode_blocks_vendor_network():
