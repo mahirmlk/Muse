@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { ApiRequestError, apiFetch, apiJson } from '@/lib/api';
+import { ApiRequestError, apiFetch, apiJson, isJobDone, isJobFailed } from '@/lib/api';
 
 interface ZendeskStatus {
   provider: string;
@@ -56,10 +56,10 @@ export default function ZendeskPanel({ role }: { role: string | null }) {
       let terminal = false;
       for (let attempt = 0; attempt < 45 && !terminal; attempt += 1) {
         const job = await apiFetch<JobStatus>(`/api/v1/jobs/${started.job_id}`);
-        if (job.status === 'succeeded') {
+        if (isJobDone(job.status)) {
           setMessage('Sync finished.');
           terminal = true;
-        } else if (job.status === 'failed' || job.status === 'cancelled') {
+        } else if (isJobFailed(job.status)) {
           setMessage(`Sync ended as ${job.status}${job.last_error ? `: ${job.last_error}` : ''}.`);
           terminal = true;
         } else {
