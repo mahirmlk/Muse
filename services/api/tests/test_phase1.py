@@ -344,6 +344,26 @@ def test_import_older_revision_does_not_roll_back_current():
     assert len(fetched["versions"]) == 3
 
 
+def test_import_redacts_identifiers_at_rest():
+    client, _ = _operator()
+    payload = {
+        "tickets": [
+            _ticket(
+                "ext-pii",
+                body="Contact jane@example.com about dispatch for order 1234567890123.",
+            )
+        ]
+    }
+    first = client.post("/api/v1/tickets/import", json=payload, headers=csrf_headers(client))
+    assert first.json() == {"imported": 1, "skipped": 0, "conflicts": []}
+    replay = client.post("/api/v1/tickets/import", json=payload, headers=csrf_headers(client))
+    assert replay.json()["skipped"] == 1
+    ticket_id = client.get("/api/v1/tickets").json()["items"][0]["id"]
+    detail = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    assert "jane@example.com" not in (detail["body"] or "")
+    assert "[REDACTED_EMAIL]" in (detail["body"] or "")
+
+
 def test_sanitize_strips_unquoted_event_handlers():
     from app.muse.articles import sanitize_body
 

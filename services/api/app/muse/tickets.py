@@ -16,6 +16,7 @@ from app.deps import ApiError, WorkspaceCtx, csrf_protect, require_workspace
 from app.models import Ticket, TicketVersion
 from app.muse import audit
 from app.muse.pagination import paginate
+from app.muse.redact import redact
 
 router = APIRouter(prefix="/api/v1/tickets", tags=["tickets"])
 
@@ -71,7 +72,17 @@ def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dic
     imported = skipped = 0
     conflicts: list[str] = []
     for item in items:
-        checksum = _checksum(_payload_dict(item))
+        # Redact at rest, centrally: the body_redacted column must actually
+        # be redacted no matter which caller imported it (API, Zendesk
+        # sync, seeder, evals). Generation-time redaction remains as a
+        # second layer. Checksums cover the redacted payload, so replays
+        # of the same raw ticket still deduplicate.
+        subject = redact(item.subject)
+        body = redact(item.body_redacted)
+        payload = _payload_dict(item)
+        payload["subject"] = subject
+        payload["body_redacted"] = body
+        checksum = _checksum(payload)
         ticket = db.scalar(
             select(Ticket).where(
                 Ticket.workspace_id == ctx.workspace_id,
@@ -104,8 +115,8 @@ def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dic
             workspace_id=ctx.workspace_id,
             ticket_id=ticket.id,
             revision=item.revision,
-            subject=item.subject,
-            body_redacted=item.body_redacted,
+            subject=subject,
+            body_redacted=body,
             locale=item.locale,
             group_ids=list(item.group_ids),
             requester_ref=item.requester_ref,
