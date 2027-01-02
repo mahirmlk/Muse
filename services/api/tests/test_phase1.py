@@ -273,3 +273,29 @@ def test_article_group_grants_on_create_publish_retire_and_serialize():
     assert view.status_code == 200, view.text
     assert len(view.json()["versions"]) == 1
     assert "Secret billing-only" not in view.text
+
+
+def test_retire_requires_if_match():
+    client, _ = _operator()
+    created = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "retire-guard",
+            "title": "Retire guard",
+            "body": "# Policy\n\nStandard dispatch takes two business days.",
+            "group_ids": ["support"],
+        },
+        headers=csrf_headers(client),
+    ).json()
+    client.post(
+        f"/api/v1/articles/{created['id']}/publish",
+        json={"version_id": created["versions"][0]["id"]},
+        headers={**csrf_headers(client), "If-Match": str(created["revision"])},
+    )
+    bare = client.post(
+        f"/api/v1/articles/{created['id']}/retire",
+        json={},
+        headers=csrf_headers(client),
+    )
+    assert bare.status_code == 428
+    assert bare.json()["code"] == "if_match_required"

@@ -268,7 +268,11 @@ def retire_article(
     db: Session, ctx: WorkspaceCtx, article_id: str, version_id: str | None, if_match: str | None
 ) -> Article:
     article = _get_article(db, ctx, article_id)
-    if if_match is not None and if_match.strip('"') != str(article.revision):
+    # Retiring is an edit: Architecture requires If-Match on edits, and
+    # publish already enforces it. Retire previously accepted no header.
+    if if_match is None:
+        raise ApiError(428, "if_match_required", "If-Match header is required.")
+    if if_match.strip('"') != str(article.revision):
         raise ApiError(412, "stale_revision", "Article changed since you loaded it.")
     target_id = version_id or article.current_version_id
     if not target_id:
