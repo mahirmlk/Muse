@@ -38,6 +38,9 @@ def _get_draft(db: Session, ctx: WorkspaceCtx, draft_id: str) -> Draft:
     draft = db.get(Draft, draft_id)
     if draft is None or draft.workspace_id != ctx.workspace_id:
         raise ApiError(404, "not_found", "Record not found.")
+    # Group grants apply here too, not only at copy time: an operator
+    # outside the ticket's support group must not read or decide the draft.
+    _get_visible_ticket(db, ctx, draft.ticket_id)
     return draft
 
 

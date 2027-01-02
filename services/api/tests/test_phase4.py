@@ -234,6 +234,18 @@ def test_zendesk_check_reports_missing_config():
     assert "ZENDESK_SUBDOMAIN" in check.missing
 
 
+def test_other_group_operator_cannot_read_or_decide_draft():
+    client, _, _ = _setup()
+    _publish_shipping(client)
+    draft = _awaiting_draft(client, "r-group-1")
+    outsider = make_user(unique_email("billing"), "ws-a", "operator", groups=["billing"])
+    outsider_client = login_client(outsider.email)
+    assert outsider_client.get(f"/api/v1/drafts/{draft['id']}").status_code == 404
+    assert _decide(outsider_client, draft, "approve").status_code == 404
+    # The authorised operator is unaffected.
+    assert client.get(f"/api/v1/drafts/{draft['id']}").status_code == 200
+
+
 def test_cross_workspace_decision_and_copy_404():
     client, _, _ = _setup()
     _publish_shipping(client)

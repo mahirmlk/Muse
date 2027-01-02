@@ -516,4 +516,7 @@ def get_route(
     draft = db.get(Draft, draft_id)
     if draft is None or draft.workspace_id != ctx.workspace_id:
         raise ApiError(404, "not_found", "Record not found.")
+    # Same group boundary as ticket reads: workspace membership alone does
+    # not expose another support group's drafts or evidence.
+    _get_visible_ticket(db, ctx, draft.ticket_id)
     return serialize_draft(db, draft)
