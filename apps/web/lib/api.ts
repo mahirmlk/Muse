@@ -53,7 +53,12 @@ export function isJobFailed(status: string): boolean {
 export function csrfToken(): string {
   if (typeof document === 'undefined') return '';
   const match = document.cookie.match(/(?:^|;\s*)muse_csrf=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : '';
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1]; // malformed %-escapes: use the raw cookie value
+  }
 }
 
 async function parseBody(response: Response): Promise<unknown> {
