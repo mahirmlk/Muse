@@ -142,10 +142,13 @@ def main() -> None:
             "conflicting:", run["conflicting"],
         )
 
+        # DraftIn accepts mode/top_k only; a retrieval_run_id field was
+        # silently ignored. Draft generation runs its own retrieval, so
+        # request the same hybrid mode as the retrieval step above.
         started = check(
             client.post(
                 f"/api/v1/tickets/{ticket['id']}/drafts",
-                json={"retrieval_run_id": run["id"]},
+                json={"mode": "hybrid"},
                 headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
             ),
             202,
@@ -189,7 +192,7 @@ def main() -> None:
         print("copied text chars:", len(copied.get("text") or ""))
 
         usage = check(client.get("/api/v1/usage"), 200, "usage")
-        print("usage total_cost_usd:", usage.get("total_cost_usd"), "calls:", usage.get("calls"))
+        print("usage cost_usd:", usage.get("cost_usd"), "requests:", usage.get("requests"))
 
     print("STAGING SMOKE OK")
 
