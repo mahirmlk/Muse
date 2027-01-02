@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import bind_context, get_db
@@ -177,6 +178,17 @@ def _require_group_grant(ctx: WorkspaceCtx, group_ids: list[str]) -> None:
 
 
 def create_article(db: Session, ctx: WorkspaceCtx, payload: ArticleIn) -> Article:
+    try:
+        return _create_article_inner(db, ctx, payload)
+    except IntegrityError:
+        # Concurrent create of the same source (or version_no race):
+        # roll back and let the caller retry idempotently, not 500.
+        db.rollback()
+        bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
+        raise ApiError(409, "conflict", "Article changed concurrently; retry.") from None
+
+
+def _create_article_inner(db: Session, ctx: WorkspaceCtx, payload: ArticleIn) -> Article:
     from app.config import get_settings
 
     _require_group_grant(ctx, list(payload.group_ids))

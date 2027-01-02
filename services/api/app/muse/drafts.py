@@ -17,6 +17,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.llm import (
@@ -458,7 +459,18 @@ def create_draft_request(
         created_by=ctx.user.id,
     )
     db.add(draft)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Lost a same-key race: the winning request's draft is the replay.
+        db.rollback()
+        bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
+        existing = db.scalar(select(Draft).where(Draft.generation_key == generation_key))
+        if existing is not None and existing.ticket_version_id == version.id:
+            return existing, None, False
+        raise ApiError(
+            409, "conflict", "Idempotency-Key was already used for a different ticket revision."
+        ) from None
     ticket.review_status = "generating"
     from app.jobs.worker import enqueue
 

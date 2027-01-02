@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -281,12 +282,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(409, "conflict", "A workspace with this slug already exists.")
         ws = Workspace(slug=body.slug, name=body.name)
         db.add(ws)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:
+            # Slug taken between the pre-check and the insert (race).
+            db.rollback()
+            raise ApiError(409, "conflict", "A workspace with this slug already exists.") from None
         bind_context(db, workspace_id=ws.id, user_id=user.id)
         db.add(Membership(workspace_id=ws.id, user_id=user.id, role="owner"))
         request.state.session.active_workspace_id = ws.id
         audit.record(db, "workspace.create", ws.id, user.id, "workspace", ws.id)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise ApiError(409, "conflict", "A workspace with this slug already exists.") from None
         return {"id": ws.id, "slug": ws.slug, "name": ws.name, "role": "owner"}
 
     @app.post("/api/v1/workspaces/{workspace_id}/select")

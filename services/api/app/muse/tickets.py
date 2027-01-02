@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -68,6 +69,19 @@ def _payload_dict(item: TicketIn) -> dict:
 
 
 def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dict:
+    try:
+        return _import_tickets_inner(db, ctx, items)
+    except IntegrityError:
+        # A concurrent import won the ticket/version insert. The batch is
+        # idempotent by design, so roll back and ask the caller to retry
+        # instead of surfacing a 500.
+        db.rollback()
+        raise ApiError(
+            409, "conflict", "Ticket import raced a concurrent import; retry the batch."
+        ) from None
+
+
+def _import_tickets_inner(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dict:
     """Deduplicate by (workspace, external ID, revision); revisions immutable."""
     imported = skipped = 0
     conflicts: list[str] = []
