@@ -121,8 +121,11 @@ def test_lexical_retrieval_filters_expired_and_restricted():
         valid_from="2019-01-01T00:00:00Z",
         valid_to="2020-01-01T00:00:00Z",
     )
+    # Restricted-group articles are created by an owner (non-owners may
+    # only work on articles for their own groups).
+    owner = make_user(unique_email("own"), "ws-a", "owner")
     _publish(
-        client,
+        login_client(owner.email),
         "billing-dispatch",
         "# Billing\n\nDispatch billing adjustments take two business days.",
         groups=["billing"],

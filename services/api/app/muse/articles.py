@@ -58,14 +58,56 @@ class RetireIn(BaseModel):
     version_id: str | None = None
 
 
-def serialize_article(db: Session, article: Article, include_body_role: str) -> dict:
+def serialize_article(db: Session, article: Article, ctx: WorkspaceCtx) -> dict:
     versions = db.scalars(
         select(ArticleVersion)
         .where(ArticleVersion.article_id == article.id)
         .order_by(ArticleVersion.version_no)
     ).all()
-    current = next((v for v in versions if v.id == article.current_version_id), None)
-    draft = next((v for v in reversed(versions) if v.status == "draft"), None)
+    # Only versions whose grants the caller holds are visible. Previously
+    # every version (including other groups' published bodies) was
+    # serialised whenever the *current* version was accessible.
+    visible = [v for v in versions if ctx.can_access_groups(list(v.group_ids or []))]
+    current_all = next((v for v in versions if v.id == article.current_version_id), None)
+    current = current_all if current_all in visible else None
+    if current_all is not None and current is None:
+        # The published version belongs to another group: report its grants
+        # (so list/get hide the article) but no version details or bodies.
+        return {
+            "id": article.id,
+            "source_id": article.source_id,
+            "title": article.title,
+            "locale": article.locale,
+            "status": "published",
+            "current_version_id": article.current_version_id,
+            "revision": article.revision,
+            "group_ids": list(current_all.group_ids or []),
+            "valid_from": None,
+            "valid_to": None,
+            "checksum": None,
+            "updated_at": article.updated_at.isoformat(),
+            "versions": [],
+        }
+    if versions and not visible:
+        # Every version belongs to another group: same hiding as above,
+        # keyed on the latest version's grants.
+        latest = versions[-1]
+        return {
+            "id": article.id,
+            "source_id": article.source_id,
+            "title": article.title,
+            "locale": article.locale,
+            "status": "published" if current_all else "draft",
+            "current_version_id": article.current_version_id,
+            "revision": article.revision,
+            "group_ids": list(latest.group_ids or []),
+            "valid_from": None,
+            "valid_to": None,
+            "checksum": None,
+            "updated_at": article.updated_at.isoformat(),
+            "versions": [],
+        }
+    draft = next((v for v in reversed(visible) if v.status == "draft"), None)
     focus = current or draft
     return {
         "id": article.id,
@@ -90,7 +132,7 @@ def serialize_article(db: Session, article: Article, include_body_role: str) -> 
                 "valid_from": v.valid_from.isoformat() if v.valid_from else None,
                 "valid_to": v.valid_to.isoformat() if v.valid_to else None,
                 "body": v.body_text
-                if (v.status == "published" or include_body_role in {"owner", "operator"})
+                if (v.status == "published" or ctx.role in {"owner", "operator"})
                 else None,
                 "index_status": v.index_status,
                 "indexed_at": v.indexed_at.isoformat() if v.indexed_at else None,
@@ -100,7 +142,7 @@ def serialize_article(db: Session, article: Article, include_body_role: str) -> 
                 or 0,
                 "created_at": v.created_at.isoformat(),
             }
-            for v in versions
+            for v in visible
         ],
     }
 
@@ -112,9 +154,20 @@ def _get_article(db: Session, ctx: WorkspaceCtx, article_id: str) -> Article:
     return article
 
 
+def _require_group_grant(ctx: WorkspaceCtx, group_ids: list[str]) -> None:
+    """Non-owners may only work on articles for their own groups.
+
+    Mirrors the ticket-import rule: without this, an operator in group A
+    could create, publish or retire group B's policies by ID.
+    """
+    if ctx.role != "owner" and group_ids and not ctx.can_access_groups(list(group_ids)):
+        raise ApiError(403, "forbidden", "Article includes a group you cannot access.")
+
+
 def create_article(db: Session, ctx: WorkspaceCtx, payload: ArticleIn) -> Article:
     from app.config import get_settings
 
+    _require_group_grant(ctx, list(payload.group_ids))
     max_bytes = get_settings().knowledge_max_mb * 1024 * 1024
     body = sanitize_body(payload.body)
     if len(body.encode()) > max_bytes:
@@ -183,6 +236,7 @@ def publish_article(
         or version.workspace_id != ctx.workspace_id
     ):
         raise ApiError(404, "not_found", "Record not found.")
+    _require_group_grant(ctx, list(version.group_ids or []))
     if version.status == "retired":
         raise ApiError(422, "invalid_state", "A retired version cannot be published.")
     if article.current_version_id == version.id:
@@ -222,6 +276,7 @@ def retire_article(
     version = db.get(ArticleVersion, target_id)
     if version is None or version.article_id != article.id:
         raise ApiError(404, "not_found", "Record not found.")
+    _require_group_grant(ctx, list(version.group_ids or []))
     version.status = "retired"
     if article.current_version_id == version.id:
         article.current_version_id = None
@@ -243,7 +298,7 @@ def create_route(
     if ctx.role == "viewer":
         raise ApiError(403, "forbidden", "Your role cannot create articles.")
     article = create_article(db, ctx, payload)
-    return serialize_article(db, article, ctx.role)
+    return serialize_article(db, article, ctx)
 
 
 @router.get("")
@@ -261,7 +316,7 @@ def list_route(
     articles = db.scalars(stmt.order_by(Article.updated_at.desc())).all()
     items = []
     for article in articles:
-        payload = serialize_article(db, article, ctx.role)
+        payload = serialize_article(db, article, ctx)
         if status and payload["status"] != status:
             continue
         if not ctx.can_access_groups(payload["group_ids"]):
@@ -278,7 +333,7 @@ def get_route(
     ctx: WorkspaceCtx = Depends(require_workspace),
 ) -> dict:
     article = _get_article(db, ctx, article_id)
-    payload = serialize_article(db, article, ctx.role)
+    payload = serialize_article(db, article, ctx)
     if not ctx.can_access_groups(payload["group_ids"]):
         raise ApiError(404, "not_found", "Record not found.")
     return payload
@@ -296,7 +351,7 @@ def publish_route(
     if ctx.role == "viewer":
         raise ApiError(403, "forbidden", "Your role cannot publish articles.")
     return serialize_article(
-        db, publish_article(db, ctx, article_id, payload.version_id, if_match), ctx.role
+        db, publish_article(db, ctx, article_id, payload.version_id, if_match), ctx
     )
 
 
@@ -312,6 +367,4 @@ def retire_route(
     if ctx.role == "viewer":
         raise ApiError(403, "forbidden", "Your role cannot retire articles.")
     version_id = payload.version_id if payload else None
-    return serialize_article(
-        db, retire_article(db, ctx, article_id, version_id, if_match), ctx.role
-    )
+    return serialize_article(db, retire_article(db, ctx, article_id, version_id, if_match), ctx)

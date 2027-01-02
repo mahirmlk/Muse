@@ -194,3 +194,82 @@ def test_inbox_filters_search_and_last_sync():
     assert shipping["last_sync_at"]
     searched = client.get("/api/v1/tickets?q=postage").json()
     assert [i["external_id"] for i in searched["items"]] == ["f-2"]
+
+
+def test_article_group_grants_on_create_publish_retire_and_serialize():
+    client, _ = _operator(groups=["support"])
+    owner = make_user(unique_email("own"), "ws-a", "owner")
+    owner_client = login_client(owner.email)
+
+    # Non-owner cannot create an article for a group they do not hold.
+    foreign = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "billing-policy",
+            "title": "Billing",
+            "body": "# Billing\n\nBilling adjustments take three days.",
+            "group_ids": ["billing"],
+        },
+        headers=csrf_headers(client),
+    )
+    assert foreign.status_code == 403
+
+    # Owner creates + publishes the billing article; support operator
+    # cannot see it, publish over it, or retire it.
+    created = owner_client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "billing-policy",
+            "title": "Billing",
+            "body": "# Billing\n\nBilling adjustments take three days.",
+            "group_ids": ["billing"],
+        },
+        headers=csrf_headers(owner_client),
+    )
+    assert created.status_code == 201, created.text
+    article = created.json()
+    assert client.get(f"/api/v1/articles/{article['id']}").status_code == 404
+    published = owner_client.post(
+        f"/api/v1/articles/{article['id']}/publish",
+        json={"version_id": article["versions"][0]["id"]},
+        headers={**csrf_headers(owner_client), "If-Match": str(article["revision"])},
+    )
+    assert published.status_code == 200, published.text
+    retire = client.post(
+        f"/api/v1/articles/{article['id']}/retire",
+        json={},
+        headers={**csrf_headers(client), "If-Match": str(published.json()["revision"])},
+    )
+    assert retire.status_code == 403
+
+    # A billing draft version on a support-published article must not leak
+    # into the support operator's serialised view.
+    support_article = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "shipping-window",
+            "title": "Shipping",
+            "body": "# Shipping\n\nStandard dispatch takes two business days.",
+            "group_ids": ["support"],
+        },
+        headers=csrf_headers(client),
+    ).json()
+    client.post(
+        f"/api/v1/articles/{support_article['id']}/publish",
+        json={"version_id": support_article["versions"][0]["id"]},
+        headers={**csrf_headers(client), "If-Match": str(support_article["revision"])},
+    )
+    owner_client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "shipping-window",
+            "title": "Shipping",
+            "body": "# Shipping\n\nSecret billing-only wording.",
+            "group_ids": ["billing"],
+        },
+        headers=csrf_headers(owner_client),
+    )
+    view = client.get(f"/api/v1/articles/{support_article['id']}")
+    assert view.status_code == 200, view.text
+    assert len(view.json()["versions"]) == 1
+    assert "Secret billing-only" not in view.text
