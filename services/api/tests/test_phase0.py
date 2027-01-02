@@ -269,6 +269,32 @@ def test_login_unknown_email_same_error(client):
     assert resp.json()["code"] == "invalid_credentials"
 
 
+def test_logout_clears_cookies_and_revokes():
+    make_workspace("ws-a")
+    user = make_user(unique_email("out"), "ws-a", "operator")
+    c = login_client(user.email)
+    resp = c.post("/api/v1/auth/logout", headers=csrf_headers(c))
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "signed_out"
+    combined = "; ".join(resp.headers.get_list("set-cookie"))
+    assert "muse_session=" in combined
+    assert "Max-Age=0" in combined or "Expires=" in combined
+    assert c.get("/api/v1/auth/me").status_code == 401
+
+
+def test_select_dangling_membership_workspace_404():
+    make_workspace("ws-a")
+    user = make_user(unique_email("dangle"), "ws-a", "operator")
+    from app.models import Membership
+
+    with SessionLocal() as db:
+        db.add(Membership(workspace_id="missing-ws-id", user_id=user.id, role="operator"))
+        db.commit()
+    c = login_client(user.email)
+    resp = c.post("/api/v1/workspaces/missing-ws-id/select", headers=csrf_headers(c), json={})
+    assert resp.status_code == 404, resp.text
+
+
 def test_fixture_mode_blocks_vendor_network():
     from app.adapters.base import FixtureNetworkBlocked, assert_network_allowed
 

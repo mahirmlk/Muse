@@ -251,12 +251,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/auth/logout")
     def logout(
         request: Request, db: Session = Depends(get_db), _: None = Depends(csrf_protect)
-    ) -> dict:
+    ) -> JSONResponse:
         sess = current_session(request, db)
         sess.revoked_at = datetime.now(UTC)
         audit.record(db, "auth.logout", sess.active_workspace_id, sess.user_id)
         db.commit()
-        return {"status": "signed_out"}
+        response = JSONResponse(content={"status": "signed_out"})
+        # Revocation alone leaves dead cookies in the browser; clear both
+        # so the next visit starts signed-out instead of replaying them.
+        secure = settings.app_origin.startswith("https://")
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=secure, samesite="lax")
+        response.delete_cookie(CSRF_COOKIE, path="/", secure=secure, samesite="lax")
+        return response
 
     @app.get("/api/v1/auth/me")
     def me(request: Request, db: Session = Depends(get_db)) -> dict:
@@ -315,10 +321,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if membership is None:
             raise ApiError(404, "not_found", "Record not found.")
+        ws = db.get(Workspace, workspace_id)
+        if ws is None:
+            raise ApiError(404, "not_found", "Record not found.")
         request.state.session.active_workspace_id = workspace_id
         db.commit()
-        ws = db.get(Workspace, workspace_id)
-        return {"id": ws.id, "slug": ws.slug, "name": ws.name, "role": membership.role}  # type: ignore[union-attr]
+        return {"id": ws.id, "slug": ws.slug, "name": ws.name, "role": membership.role}
 
     # -- jobs (workspace-checked poll) --------------------------------------
     @app.get("/api/v1/jobs/{job_id}")
