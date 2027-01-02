@@ -6,6 +6,7 @@ be distinguished from a missing one (docs/Architecture.md HTTP contract).
 
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, datetime
 
 from fastapi import Depends, Request
@@ -122,14 +123,16 @@ def csrf_protect(request: Request, db: Session = Depends(get_db)) -> None:
     settings = get_settings()
     if origin and origin.rstrip("/") != settings.app_origin.rstrip("/"):
         raise ApiError(403, "origin_rejected", "Request origin is not allowed.")
-    if not origin:
-        return  # non-browser client; session cookie still required downstream
+    # Fail closed: cookie-authenticated mutations always need the
+    # double-submit token, even when Origin is absent (stripped by a
+    # proxy or a non-browser client replaying a stolen cookie). Browsers
+    # always send Origin on POST, so legitimate web calls are unaffected.
     sess = current_session(request, db)
     header_token = request.headers.get("x-csrf-token", "")
     cookie_token = request.cookies.get(CSRF_COOKIE, "")
     if (
         not header_token
-        or header_token != cookie_token
-        or token_hash(header_token) != sess.csrf_hash
+        or not secrets.compare_digest(header_token, cookie_token)
+        or not secrets.compare_digest(token_hash(header_token), sess.csrf_hash)
     ):
         raise ApiError(403, "csrf_failed", "Missing or invalid CSRF token.")

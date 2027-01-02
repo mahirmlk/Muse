@@ -204,6 +204,32 @@ def test_api_key_wiring_without_network():
     assert funded.paid_ai_enabled is True
 
 
+def test_csrf_required_without_origin_header(client):
+    # Origin-stripped requests must fail closed: a mutation carrying the
+    # session cookie but no CSRF token is rejected even with no Origin.
+    user_a = _two_workspaces_with_users()
+    c = login_client(user_a.email)
+    ws_a = workspace_id("ws-a")
+    bare = c.post(f"/api/v1/workspaces/{ws_a}/select", json={})
+    assert bare.status_code == 403
+    assert bare.json()["code"] == "csrf_failed"
+    # Non-browser clients can still mutate by presenting the token itself.
+    token_only = c.post(
+        f"/api/v1/workspaces/{ws_a}/select",
+        json={},
+        headers={"X-CSRF-Token": c.cookies.get("muse_csrf", "")},
+    )
+    assert token_only.status_code == 200
+    # A foreign Origin is rejected before the token is even considered.
+    foreign = c.post(
+        f"/api/v1/workspaces/{ws_a}/select",
+        json={},
+        headers={**csrf_headers(c), "Origin": "https://evil.example"},
+    )
+    assert foreign.status_code == 403
+    assert foreign.json()["code"] == "origin_rejected"
+
+
 def test_fixture_mode_blocks_vendor_network():
     from app.adapters.base import FixtureNetworkBlocked, assert_network_allowed
 
