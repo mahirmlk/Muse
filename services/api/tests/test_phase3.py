@@ -191,6 +191,14 @@ def test_validation_rejects_invented_and_unsupported_claims():
     problem = validate_output(unsupported, evidence)
     assert problem is not None and problem[0] == "unsupported_claim"
 
+    content_free = StructuredDraft(
+        decision="draft",
+        reply="OK.",
+        claims=[Claim(text="OK.", chunk_ids=["shipping-window-v1-p2"])],
+    )
+    problem = validate_output(content_free, evidence)
+    assert problem is not None and problem[0] == "unsupported_claim"
+
 
 def test_provider_timeout_becomes_reviewable_escalation(monkeypatch):
     client, _ = _setup()

@@ -83,10 +83,13 @@ def validate_output(
             return ("invalid_citation", f"Unknown citation: {unknown[0]}")
         cited_text = " ".join(evidence_by_anchor[cid] for cid in claim.chunk_ids)
         claim_tokens = _content_tokens(claim.text)
-        if claim_tokens:
-            overlap = len(claim_tokens & _content_tokens(cited_text)) / len(claim_tokens)
-            if overlap < 0.3:
-                return ("unsupported_claim", "Claim wording is not supported by cited passages.")
+        if not claim_tokens:
+            # A claim with no content tokens (e.g. "OK.") previously
+            # skipped the overlap check entirely and passed unsupported.
+            return ("unsupported_claim", "Claim has no verifiable content to support.")
+        overlap = len(claim_tokens & _content_tokens(cited_text)) / len(claim_tokens)
+        if overlap < 0.3:
+            return ("unsupported_claim", "Claim wording is not supported by cited passages.")
     return None
 
 
