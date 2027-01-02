@@ -318,6 +318,32 @@ def test_article_inverted_validity_window_rejected():
     assert resp.status_code == 422
 
 
+def test_import_older_revision_does_not_roll_back_current():
+    client, _ = _operator()
+    client.post(
+        "/api/v1/tickets/import",
+        json={"tickets": [_ticket("ext-gap", revision=1, body="First body")]},
+        headers=csrf_headers(client),
+    )
+    client.post(
+        "/api/v1/tickets/import",
+        json={"tickets": [_ticket("ext-gap", revision=3, body="Third body")]},
+        headers=csrf_headers(client),
+    )
+    late = client.post(
+        "/api/v1/tickets/import",
+        json={"tickets": [_ticket("ext-gap", revision=2, body="Second body")]},
+        headers=csrf_headers(client),
+    )
+    assert late.json()["imported"] == 1
+    detail = client.get("/api/v1/tickets").json()["items"][0]
+    ticket_id = detail["id"]
+    fetched = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    assert fetched["revision"] == 3
+    assert fetched["body"] == "Third body"
+    assert len(fetched["versions"]) == 3
+
+
 def test_sanitize_strips_unquoted_event_handlers():
     from app.muse.articles import sanitize_body
 

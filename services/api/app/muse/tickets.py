@@ -114,12 +114,16 @@ def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dic
         )
         db.add(version)
         db.flush()
-        ticket.current_version_id = version.id
-        ticket.revision = item.revision
-        ticket.topic = item.topic or ticket.topic
-        ticket.urgency = item.urgency or ticket.urgency
-        ticket.locale = item.locale or ticket.locale
-        ticket.review_status = "new"
+        # Only a newer revision becomes current. Filling an older gap
+        # (e.g. rev2 arriving after rev3) stores history without rolling
+        # the ticket back or resurrecting its review status.
+        if item.revision >= ticket.revision:
+            ticket.current_version_id = version.id
+            ticket.revision = item.revision
+            ticket.topic = item.topic or ticket.topic
+            ticket.urgency = item.urgency or ticket.urgency
+            ticket.locale = item.locale or ticket.locale
+            ticket.review_status = "new"
         imported += 1
     audit.record(
         db,
