@@ -230,6 +230,45 @@ def test_csrf_required_without_origin_header(client):
     assert foreign.json()["code"] == "origin_rejected"
 
 
+def test_magic_link_throttled_after_failures(client):
+    make_workspace("ws-a")
+    user = make_user(unique_email("magic-throttle"), "ws-a", "owner")
+    raw = new_token()
+    with SessionLocal() as db:
+        db.add(
+            MagicLink(
+                user_id=user.id,
+                workspace_id=workspace_id("ws-a"),
+                token_hash=token_hash(raw),
+                expires_at=datetime.now(UTC) + timedelta(minutes=15),
+            )
+        )
+        db.commit()
+    for _ in range(5):
+        bad = client.post("/api/v1/auth/magic", json={"token": "wrong-token-value"})
+        assert bad.status_code == 401
+    throttled = client.post("/api/v1/auth/magic", json={"token": raw})
+    assert throttled.status_code == 429
+    assert throttled.json()["code"] == "rate_limited"
+
+
+def test_request_id_header_is_sanitised(client):
+    good = client.get("/health/live", headers={"x-request-id": "req-123_abc.test"})
+    assert good.headers["x-request-id"] == "req-123_abc.test"
+    bad = client.get("/health/live", headers={"x-request-id": "bad id with spaces!"})
+    assert bad.headers["x-request-id"] != "bad id with spaces!"
+    assert bad.headers["x-request-id"]
+
+
+def test_login_unknown_email_same_error(client):
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@example.test", "password": "Whatever!123"},
+    )
+    assert resp.status_code == 401
+    assert resp.json()["code"] == "invalid_credentials"
+
+
 def test_fixture_mode_blocks_vendor_network():
     from app.adapters.base import FixtureNetworkBlocked, assert_network_allowed
 

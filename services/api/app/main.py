@@ -8,6 +8,7 @@ Routers are attached lazily so each phase's branch adds exactly its slice.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -39,6 +40,7 @@ from app.models import (
 from app.models import Session as DbSession
 from app.muse import audit
 from app.security import (
+    burn_timing,
     clear_login_failures,
     login_throttled,
     new_token,
@@ -46,6 +48,8 @@ from app.security import (
     token_hash,
     verify_password,
 )
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 log = logging.getLogger("muse.api")
 
@@ -131,7 +135,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def request_id_mw(request: Request, call_next):
-        request.state.request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        incoming = request.headers.get("x-request-id", "")
+        # Only reflect well-formed ids; anything else is replaced so a
+        # hostile header cannot inject into logs or response headers.
+        request.state.request_id = incoming if _REQUEST_ID_RE.match(incoming) else str(uuid.uuid4())
         response = await call_next(request)
         response.headers["x-request-id"] = request.state.request_id
         return response
@@ -191,13 +198,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if login_throttled(email):
             raise ApiError(429, "rate_limited", "Too many failed sign-ins. Try again later.")
         user = db.scalar(select(User).where(User.email == email))
-        if (
-            user is None
-            or not user.is_active
-            or not verify_password(body.password, user.password_hash)
-        ):
+        if user is not None and user.is_active:
+            password_ok = verify_password(body.password, user.password_hash)
+        else:
+            burn_timing(body.password)  # equalise timing for unknown accounts
+            password_ok = False
+        if not password_ok:
             record_login_failure(email)
             raise ApiError(401, "invalid_credentials", "Email or password is incorrect.")
+        assert user is not None  # password_ok implies an active user was verified
         clear_login_failures(email)
         sess, raw_token, raw_csrf = _issue_session(db, user, settings)
         audit.record(db, "auth.login", sess.active_workspace_id, user.id)
@@ -209,7 +218,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     @app.post("/api/v1/auth/magic")
-    def magic(body: MagicIn, db: Session = Depends(get_db)) -> JSONResponse:
+    def magic(body: MagicIn, request: Request, db: Session = Depends(get_db)) -> JSONResponse:
+        # Magic links are bearer secrets; throttle guessing per client IP
+        # the same way password login is throttled per email.
+        throttle_key = f"magic:{request.client.host if request.client else 'unknown'}"
+        if login_throttled(throttle_key):
+            raise ApiError(429, "rate_limited", "Too many failed sign-ins. Try again later.")
         link = db.scalar(select(MagicLink).where(MagicLink.token_hash == token_hash(body.token)))
         now = datetime.now(UTC)
 
@@ -217,10 +231,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
         if link is None or link.used_at is not None or _aw(link.expires_at) < now:
+            record_login_failure(throttle_key)
             raise ApiError(401, "invalid_link", "This sign-in link is invalid or expired.")
         user = db.get(User, link.user_id)
         if user is None or not user.is_active:
+            record_login_failure(throttle_key)
             raise ApiError(401, "invalid_link", "This sign-in link is invalid or expired.")
+        clear_login_failures(throttle_key)
         link.used_at = now
         db.commit()
         sess, raw_token, raw_csrf = _issue_session(db, user, settings, link.workspace_id)
