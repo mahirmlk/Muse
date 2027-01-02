@@ -189,7 +189,7 @@ class FixtureLLM:
             fixture_label=True,
             input_tokens=input_tokens,
             output_tokens=estimate_tokens(
-                output.reply or output.reason.message if output.reason else ""
+                output.reply or (output.reason.message if output.reason else "")
             ),
             cost_usd=0.0,
             latency_ms=1,

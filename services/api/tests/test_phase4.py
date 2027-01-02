@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from app.adapters.zendesk import check_connection
+from app.adapters.zendesk import check_connection, map_ticket
 from app.config import Settings
 from app.db import SessionLocal
 from app.jobs.worker import run_once
@@ -224,6 +224,19 @@ def test_zendesk_fixture_sync_replay_is_stable():
     detail = client.get(f"/api/v1/tickets/{ticket['id']}").json()
     assert "jane@example.com" not in (detail["body"] or "")
     assert "[REDACTED_EMAIL]" in (detail["body"] or "")
+
+
+def test_map_ticket_truncates_oversized_body():
+    mapped = map_ticket(
+        {
+            "id": 42,
+            "subject": "Big",
+            "description": "word " * 100_000,
+            "updated_at": "2026-01-01T00:00:00Z",
+        }
+    )
+    assert mapped is not None
+    assert len(mapped["body_redacted"]) <= 200_000
 
 
 def test_zendesk_check_reports_missing_config():

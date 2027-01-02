@@ -200,6 +200,25 @@ def test_validation_rejects_invented_and_unsupported_claims():
     assert problem is not None and problem[0] == "unsupported_claim"
 
 
+def test_fixture_output_token_estimate_counts_reply():
+    from app.adapters.llm import GenerationRequest
+
+    request = GenerationRequest(
+        ticket_subject="Dispatch?",
+        ticket_body="How long does dispatch take?",
+        evidence=[
+            {
+                "anchor": "shipping-window-v1-p1",
+                "text": "Standard dispatch takes two business days from payment confirmation.",
+                "source_id": "shipping-window",
+            }
+        ],
+    )
+    result = FixtureLLM().generate(request)
+    assert result.output.reply
+    assert result.output_tokens > 1
+
+
 def test_provider_timeout_becomes_reviewable_escalation(monkeypatch):
     client, _ = _setup()
     _publish_and_index(client)
