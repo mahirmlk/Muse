@@ -7,7 +7,7 @@ rows that already exist with the same source/external IDs.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -29,8 +29,7 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "Orders placed after 14:00 are dispatched the next business day.\n\n"
             "Remote regions may need one additional business day for carrier handover."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
     {
         "source_id": "returns-policy",
@@ -43,8 +42,7 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "Return shipping is free for faulty items.\n\n"
             "Customised items cannot be returned unless they arrive faulty."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
     {
         "source_id": "warranty-cover",
@@ -56,8 +54,7 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "Accidental damage is not covered. Please keep your order number as proof "
             "of purchase for any warranty claim."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
     {
         "source_id": "account-access",
@@ -69,19 +66,17 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "Agents must never ask for a customer's password. Identity changes such as "
             "email changes require the customer to complete email verification first."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
     {
         "source_id": "shipping-window-2025-expired",
         "title": "Shipping windows (2025, expired)",
         "body": (
             "# Shipping windows (2025)\n\n"
-            "Dispatch took five business days under the 2025 schedule. This page "
-            "expired on 2025-12-31 and must never support current answers."
+            "Dispatch took five business days under the 2025 schedule. "
+            "This page is expired and must never support current answers."
         ),
-        "valid_from": "2025-01-01T00:00:00Z",
-        "valid_to": "2025-12-31T00:00:00Z",
+        "window": "expired",
     },
     {
         "source_id": "shipping-express",
@@ -93,8 +88,7 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "For standard dispatch shipping questions before noon, express dispatch takes one "
             "business day, overriding the standard schedule."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
     {
         "source_id": "billing-adjustments",
@@ -105,8 +99,7 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "Billing adjustments and billing refunds are reviewed by the billing team. "
             "A billing adjustment takes three business days after approval."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
     {
         "source_id": "billing-cycles",
@@ -118,8 +111,7 @@ DEMO_ARTICLES: list[dict[str, Any]] = [
             "A failed payment is retried automatically up to three times over seven days "
             "before the subscription is paused."
         ),
-        "valid_from": "2026-01-01T00:00:00Z",
-        "valid_to": "2027-01-01T00:00:00Z",
+        "window": "current",
     },
 ]
 
@@ -218,9 +210,18 @@ DEMO_TICKETS = [
 ]
 
 
-def _parse(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+def _window(kind: str) -> tuple[datetime, datetime]:
+    """Validity windows relative to seed time.
+
+    Hardcoded calendar windows turned the whole demo corpus expired on
+    2027-01-01 (retrieval correctly returned nothing and every draft
+    escalated). Relative windows keep current articles in-date and the
+    expired article out-of-date whenever the demo is seeded.
+    """
+    now = datetime.now(UTC)
+    if kind == "expired":
+        return now - timedelta(days=400), now - timedelta(days=30)
+    return now - timedelta(days=180), now + timedelta(days=180)
 
 
 def seed_workspace_content(db: Session, workspace_id: str, actor_user_id: str) -> dict:
@@ -243,6 +244,7 @@ def seed_workspace_content(db: Session, workspace_id: str, actor_user_id: str) -
         )
         db.add(article)
         db.flush()
+        valid_from, valid_to = _window(str(spec.get("window", "current")))
         version = ArticleVersion(
             workspace_id=workspace_id,
             article_id=article.id,
@@ -250,8 +252,8 @@ def seed_workspace_content(db: Session, workspace_id: str, actor_user_id: str) -
             body_text=articles_mod.sanitize_body(spec["body"]),
             checksum=articles_mod.checksum_text(articles_mod.sanitize_body(spec["body"])),
             group_ids=list(spec.get("groups", ["support"])),
-            valid_from=_parse(spec["valid_from"]),
-            valid_to=_parse(spec["valid_to"]),
+            valid_from=valid_from,
+            valid_to=valid_to,
             status="published",
             publication_actor=actor_user_id,
         )
