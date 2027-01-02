@@ -295,6 +295,28 @@ def test_select_dangling_membership_workspace_404():
     assert resp.status_code == 404, resp.text
 
 
+def test_settings_reject_out_of_range_numbers():
+    bad = [
+        {"session_ttl_minutes": 0},
+        {"session_ttl_minutes": -5},
+        {"http_timeout_seconds": 0},
+        {"max_job_attempts": 0},
+        {"retrieval_top_k": 0},
+        {"knowledge_max_mb": 0},
+        {"daily_model_budget_usd": "-1"},
+        {"max_output_tokens": 0},
+        {"embedding_dimensions": 0},
+    ]
+    for kwargs in bad:
+        try:
+            Settings(_env_file=None, app_env="local", **kwargs)
+        except Exception:
+            continue
+        raise AssertionError(f"Settings accepted out-of-range {kwargs}")
+    ok = Settings(_env_file=None, app_env="local", session_ttl_minutes=480)
+    assert ok.session_ttl_minutes == 480
+
+
 def test_fixture_mode_blocks_vendor_network():
     from app.adapters.base import FixtureNetworkBlocked, assert_network_allowed
 

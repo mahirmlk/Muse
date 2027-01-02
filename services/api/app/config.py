@@ -12,7 +12,7 @@ from decimal import Decimal
 from functools import lru_cache
 from urllib.parse import quote_plus
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_ONLY_SECRET = "local-dev-only-secret-change-me-0123456789"
@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     session_secret: str = ""
-    session_ttl_minutes: int = 480
+    session_ttl_minutes: int = Field(default=480, ge=1, le=10_080)
 
     postgres_db: str = "muse"
     postgres_user: str = "muse_owner"
@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     db_runtime_user: str = "muse_app"
     db_runtime_password: str = ""
     db_host: str = "db"
-    db_port: int = 5432
+    db_port: int = Field(default=5432, ge=1, le=65_535)
 
     database_url: str = ""
     migration_database_url: str = ""
@@ -49,27 +49,27 @@ class Settings(BaseSettings):
     integration_mode: str = "fixture"  # fixture | sandbox | live
     connected_workspace_id: str = ""
     allow_external_writes: bool = False
-    http_timeout_seconds: float = 15.0
-    max_job_attempts: int = 4
+    http_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
+    max_job_attempts: int = Field(default=4, ge=1, le=20)
 
     otel_exporter_otlp_endpoint: str = ""
 
     retrieval_mode: str = "lexical"  # lexical | hybrid | vector
-    retrieval_top_k: int = 5
-    knowledge_max_mb: int = 5
+    retrieval_top_k: int = Field(default=5, ge=1, le=100)
+    knowledge_max_mb: int = Field(default=5, ge=1, le=1024)
 
     zendesk_subdomain: str = ""
     zendesk_oauth_token: str = ""
-    zendesk_sync_minutes: int = 15
+    zendesk_sync_minutes: int = Field(default=15, ge=1, le=1440)
 
     ai_drafts_enabled: bool = False
     openai_api_key: str = ""
     openai_model: str = ""
     embedding_model: str = ""
-    embedding_dimensions: int | None = None
+    embedding_dimensions: int | None = Field(default=None, ge=1, le=16_384)
     model_price_table_path: str = ""
-    daily_model_budget_usd: Decimal = Decimal("0")
-    max_output_tokens: int = 600
+    daily_model_budget_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    max_output_tokens: int = Field(default=600, ge=1, le=128_000)
     prompt_version: str = "pilot-v1"
 
     @field_validator("app_env")
