@@ -176,9 +176,15 @@ def _current_version(db: Session, ticket: Ticket) -> TicketVersion | None:
 
 
 def serialize_ticket(
-    db: Session, ticket: Ticket, ctx: WorkspaceCtx, *, full_body: bool
+    db: Session,
+    ticket: Ticket,
+    ctx: WorkspaceCtx,
+    *,
+    full_body: bool,
+    version: TicketVersion | None = None,
 ) -> dict | None:
-    version = _current_version(db, ticket)
+    if version is None:
+        version = _current_version(db, ticket)
     if version is None:
         return None
     if not ctx.can_access_groups(list(version.group_ids or [])):
@@ -243,27 +249,29 @@ def list_route(
     db: Session = Depends(get_db),
     ctx: WorkspaceCtx = Depends(require_workspace),
 ) -> dict:
-    stmt = select(Ticket).where(Ticket.workspace_id == ctx.workspace_id)
+    # Join current versions in SQL: one query for the page instead of a
+    # version lookup (twice) per ticket.
+    stmt = (
+        select(Ticket, TicketVersion)
+        .join(TicketVersion, TicketVersion.id == Ticket.current_version_id)
+        .where(Ticket.workspace_id == ctx.workspace_id)
+    )
     if topic:
         stmt = stmt.where(Ticket.topic == topic)
     if urgency:
         stmt = stmt.where(Ticket.urgency == urgency)
     if status:
         stmt = stmt.where(Ticket.review_status == status)
-    tickets = db.scalars(stmt.order_by(Ticket.updated_at.desc())).all()
-    # Join current versions for search + group filtering (pilot scale).
+    rows = db.execute(stmt.order_by(Ticket.updated_at.desc())).all()
     items: list[dict] = []
-    for ticket in tickets:
-        version = _current_version(db, ticket)
-        if version is None:
-            continue
+    for ticket, version in rows:
         if (
             q
             and q.lower() not in version.subject.lower()
             and q.lower() not in version.body_redacted.lower()
         ):
             continue
-        serialized = serialize_ticket(db, ticket, ctx, full_body=False)
+        serialized = serialize_ticket(db, ticket, ctx, full_body=False, version=version)
         if serialized is None:
             continue
         items.append(serialized)
@@ -288,7 +296,7 @@ def get_route(
 ) -> dict:
     ticket, version = _get_visible_ticket(db, ctx, ticket_id)
     # Viewers read authorised summaries only: preview, never full text.
-    payload = serialize_ticket(db, ticket, ctx, full_body=(ctx.role != "viewer"))
+    payload = serialize_ticket(db, ticket, ctx, full_body=(ctx.role != "viewer"), version=version)
     assert payload is not None
     versions = db.scalars(
         select(TicketVersion)

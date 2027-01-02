@@ -71,12 +71,19 @@ class RetireIn(BaseModel):
     version_id: str | None = None
 
 
-def serialize_article(db: Session, article: Article, ctx: WorkspaceCtx) -> dict:
-    versions = db.scalars(
-        select(ArticleVersion)
-        .where(ArticleVersion.article_id == article.id)
-        .order_by(ArticleVersion.version_no)
-    ).all()
+def serialize_article(
+    db: Session,
+    article: Article,
+    ctx: WorkspaceCtx,
+    versions: list[ArticleVersion] | None = None,
+) -> dict:
+    if versions is None:
+        fetched = db.scalars(
+            select(ArticleVersion)
+            .where(ArticleVersion.article_id == article.id)
+            .order_by(ArticleVersion.version_no)
+        ).all()
+        versions = list(fetched)
     # Only versions whose grants the caller holds are visible. Previously
     # every version (including other groups' published bodies) was
     # serialised whenever the *current* version was accessible.
@@ -122,6 +129,17 @@ def serialize_article(db: Session, article: Article, ctx: WorkspaceCtx) -> dict:
         }
     draft = next((v for v in reversed(visible) if v.status == "draft"), None)
     focus = current or draft
+    # One grouped count query for all visible versions instead of a
+    # COUNT per version.
+    chunk_counts: dict[str, int] = {}
+    if visible:
+        chunk_counts = dict(
+            db.execute(
+                select(Chunk.article_version_id, func.count(Chunk.id))
+                .where(Chunk.article_version_id.in_([v.id for v in visible]))
+                .group_by(Chunk.article_version_id)
+            ).all()
+        )
     return {
         "id": article.id,
         "source_id": article.source_id,
@@ -149,10 +167,7 @@ def serialize_article(db: Session, article: Article, ctx: WorkspaceCtx) -> dict:
                 else None,
                 "index_status": v.index_status,
                 "indexed_at": v.indexed_at.isoformat() if v.indexed_at else None,
-                "chunk_count": db.scalar(
-                    select(func.count(Chunk.id)).where(Chunk.article_version_id == v.id)
-                )
-                or 0,
+                "chunk_count": chunk_counts.get(v.id, 0),
                 "created_at": v.created_at.isoformat(),
             }
             for v in visible
@@ -342,9 +357,21 @@ def list_route(
     if locale:
         stmt = stmt.where(Article.locale == locale)
     articles = db.scalars(stmt.order_by(Article.updated_at.desc())).all()
+    # Prefetch every version for the listed articles in one query.
+    versions_by_article: dict[str, list[ArticleVersion]] = {}
+    if articles:
+        all_versions = db.scalars(
+            select(ArticleVersion)
+            .where(ArticleVersion.article_id.in_([a.id for a in articles]))
+            .order_by(ArticleVersion.article_id, ArticleVersion.version_no)
+        ).all()
+        for version in all_versions:
+            versions_by_article.setdefault(version.article_id, []).append(version)
     items = []
     for article in articles:
-        payload = serialize_article(db, article, ctx)
+        payload = serialize_article(
+            db, article, ctx, versions=versions_by_article.get(article.id, [])
+        )
         if status and payload["status"] != status:
             continue
         if not ctx.can_access_groups(payload["group_ids"]):
