@@ -8,6 +8,7 @@ Routers are attached lazily so each phase's branch adds exactly its slice.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -15,6 +16,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -39,6 +41,7 @@ from app.models import (
 from app.models import Session as DbSession
 from app.muse import audit
 from app.security import (
+    burn_timing,
     clear_login_failures,
     login_throttled,
     new_token,
@@ -46,6 +49,8 @@ from app.security import (
     token_hash,
     verify_password,
 )
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 log = logging.getLogger("muse.api")
 
@@ -131,7 +136,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def request_id_mw(request: Request, call_next):
-        request.state.request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        incoming = request.headers.get("x-request-id", "")
+        # Only reflect well-formed ids; anything else is replaced so a
+        # hostile header cannot inject into logs or response headers.
+        request.state.request_id = incoming if _REQUEST_ID_RE.match(incoming) else str(uuid.uuid4())
         response = await call_next(request)
         response.headers["x-request-id"] = request.state.request_id
         return response
@@ -191,13 +199,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if login_throttled(email):
             raise ApiError(429, "rate_limited", "Too many failed sign-ins. Try again later.")
         user = db.scalar(select(User).where(User.email == email))
-        if (
-            user is None
-            or not user.is_active
-            or not verify_password(body.password, user.password_hash)
-        ):
+        if user is not None and user.is_active:
+            password_ok = verify_password(body.password, user.password_hash)
+        else:
+            burn_timing(body.password)  # equalise timing for unknown accounts
+            password_ok = False
+        if not password_ok:
             record_login_failure(email)
             raise ApiError(401, "invalid_credentials", "Email or password is incorrect.")
+        assert user is not None  # password_ok implies an active user was verified
         clear_login_failures(email)
         sess, raw_token, raw_csrf = _issue_session(db, user, settings)
         audit.record(db, "auth.login", sess.active_workspace_id, user.id)
@@ -209,7 +219,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     @app.post("/api/v1/auth/magic")
-    def magic(body: MagicIn, db: Session = Depends(get_db)) -> JSONResponse:
+    def magic(body: MagicIn, request: Request, db: Session = Depends(get_db)) -> JSONResponse:
+        # Magic links are bearer secrets; throttle guessing per client IP
+        # the same way password login is throttled per email.
+        throttle_key = f"magic:{request.client.host if request.client else 'unknown'}"
+        if login_throttled(throttle_key):
+            raise ApiError(429, "rate_limited", "Too many failed sign-ins. Try again later.")
         link = db.scalar(select(MagicLink).where(MagicLink.token_hash == token_hash(body.token)))
         now = datetime.now(UTC)
 
@@ -217,10 +232,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
         if link is None or link.used_at is not None or _aw(link.expires_at) < now:
+            record_login_failure(throttle_key)
             raise ApiError(401, "invalid_link", "This sign-in link is invalid or expired.")
         user = db.get(User, link.user_id)
         if user is None or not user.is_active:
+            record_login_failure(throttle_key)
             raise ApiError(401, "invalid_link", "This sign-in link is invalid or expired.")
+        clear_login_failures(throttle_key)
         link.used_at = now
         db.commit()
         sess, raw_token, raw_csrf = _issue_session(db, user, settings, link.workspace_id)
@@ -233,12 +251,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/auth/logout")
     def logout(
         request: Request, db: Session = Depends(get_db), _: None = Depends(csrf_protect)
-    ) -> dict:
+    ) -> JSONResponse:
         sess = current_session(request, db)
         sess.revoked_at = datetime.now(UTC)
         audit.record(db, "auth.logout", sess.active_workspace_id, sess.user_id)
         db.commit()
-        return {"status": "signed_out"}
+        response = JSONResponse(content={"status": "signed_out"})
+        # Revocation alone leaves dead cookies in the browser; clear both
+        # so the next visit starts signed-out instead of replaying them.
+        secure = settings.app_origin.startswith("https://")
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=secure, samesite="lax")
+        response.delete_cookie(CSRF_COOKIE, path="/", secure=secure, samesite="lax")
+        return response
 
     @app.get("/api/v1/auth/me")
     def me(request: Request, db: Session = Depends(get_db)) -> dict:
@@ -264,12 +288,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(409, "conflict", "A workspace with this slug already exists.")
         ws = Workspace(slug=body.slug, name=body.name)
         db.add(ws)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:
+            # Slug taken between the pre-check and the insert (race).
+            db.rollback()
+            raise ApiError(409, "conflict", "A workspace with this slug already exists.") from None
         bind_context(db, workspace_id=ws.id, user_id=user.id)
         db.add(Membership(workspace_id=ws.id, user_id=user.id, role="owner"))
         request.state.session.active_workspace_id = ws.id
         audit.record(db, "workspace.create", ws.id, user.id, "workspace", ws.id)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise ApiError(409, "conflict", "A workspace with this slug already exists.") from None
         return {"id": ws.id, "slug": ws.slug, "name": ws.name, "role": "owner"}
 
     @app.post("/api/v1/workspaces/{workspace_id}/select")
@@ -288,10 +321,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if membership is None:
             raise ApiError(404, "not_found", "Record not found.")
+        ws = db.get(Workspace, workspace_id)
+        if ws is None:
+            raise ApiError(404, "not_found", "Record not found.")
         request.state.session.active_workspace_id = workspace_id
         db.commit()
-        ws = db.get(Workspace, workspace_id)
-        return {"id": ws.id, "slug": ws.slug, "name": ws.name, "role": membership.role}  # type: ignore[union-attr]
+        return {"id": ws.id, "slug": ws.slug, "name": ws.name, "role": membership.role}
 
     # -- jobs (workspace-checked poll) --------------------------------------
     @app.get("/api/v1/jobs/{job_id}")

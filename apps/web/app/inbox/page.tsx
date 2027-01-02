@@ -39,14 +39,22 @@ function Inbox() {
   const [urgency, setUrgency] = useState(searchParams.get('urgency') ?? '');
   const [status, setStatus] = useState(searchParams.get('status') ?? '');
   const [q, setQ] = useState(searchParams.get('q') ?? '');
+  const [debouncedQ, setDebouncedQ] = useState(searchParams.get('q') ?? '');
   const [data, setData] = useState<TicketList | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  // Debounce free-text search so each keystroke does not fire a request
+  // (the server scans subject/body per query at pilot scale).
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const query = buildQuery({ topic, urgency, status, q });
+    const query = buildQuery({ topic, urgency, status, q: debouncedQ });
     apiFetch<TicketList>(`/api/v1/tickets${query}`)
       .then((result) => {
         if (cancelled) return;
@@ -70,7 +78,7 @@ function Inbox() {
     return () => {
       cancelled = true;
     };
-  }, [topic, urgency, status, q]);
+  }, [topic, urgency, status, debouncedQ]);
 
   function syncUrl(next: Record<string, string>) {
     const params = new URLSearchParams();

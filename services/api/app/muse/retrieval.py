@@ -300,6 +300,9 @@ def serialize_run(db: Session, run: RetrievalRun) -> dict:
 def run_retrieval(
     db: Session, ctx: WorkspaceCtx, ticket: Ticket, version: TicketVersion, mode: str, top_k: int
 ) -> RetrievalRun:
+    # Clamp here as well as at the route: internal callers (drafts, evals)
+    # must not be able to widen the evidence set without bound.
+    top_k = max(1, min(top_k, 20))
     settings = get_settings()
     now = datetime.now(UTC)
     candidates = eligible_chunks(db, ctx, version.locale, now)
@@ -385,4 +388,7 @@ def get_run_route(
     run = db.get(RetrievalRun, run_id)
     if run is None or run.workspace_id != ctx.workspace_id:
         raise ApiError(404, "not_found", "Record not found.")
+    # Frozen evidence still names the ticket's group boundary: a member
+    # outside that group gets 404, not another group's policy excerpts.
+    _get_visible_ticket(db, ctx, run.ticket_id)
     return serialize_run(db, run)

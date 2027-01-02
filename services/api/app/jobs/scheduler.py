@@ -47,7 +47,6 @@ def _enqueue_due_syncs() -> int:
                 now + timedelta(minutes=settings.zendesk_sync_minutes)
             ).isoformat()
             conn.config = config
-            config["next_sync_at"] = conn.config["next_sync_at"]
             enqueued += 1
             _ = job
         db.commit()

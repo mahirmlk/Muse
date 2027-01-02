@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from app.adapters.zendesk import check_connection
+from app.adapters.zendesk import check_connection, map_ticket
 from app.config import Settings
 from app.db import SessionLocal
 from app.jobs.worker import run_once
@@ -226,12 +226,37 @@ def test_zendesk_fixture_sync_replay_is_stable():
     assert "[REDACTED_EMAIL]" in (detail["body"] or "")
 
 
+def test_map_ticket_truncates_oversized_body():
+    mapped = map_ticket(
+        {
+            "id": 42,
+            "subject": "Big",
+            "description": "word " * 100_000,
+            "updated_at": "2026-01-01T00:00:00Z",
+        }
+    )
+    assert mapped is not None
+    assert len(mapped["body_redacted"]) <= 200_000
+
+
 def test_zendesk_check_reports_missing_config():
     settings = Settings(app_env="local", integration_mode="sandbox")
     check = check_connection(settings, str(uuid.uuid4()))
     assert check.ok is False
     assert "ZENDESK_OAUTH_TOKEN" in check.missing
     assert "ZENDESK_SUBDOMAIN" in check.missing
+
+
+def test_other_group_operator_cannot_read_or_decide_draft():
+    client, _, _ = _setup()
+    _publish_shipping(client)
+    draft = _awaiting_draft(client, "r-group-1")
+    outsider = make_user(unique_email("billing"), "ws-a", "operator", groups=["billing"])
+    outsider_client = login_client(outsider.email)
+    assert outsider_client.get(f"/api/v1/drafts/{draft['id']}").status_code == 404
+    assert _decide(outsider_client, draft, "approve").status_code == 404
+    # The authorised operator is unaffected.
+    assert client.get(f"/api/v1/drafts/{draft['id']}").status_code == 200
 
 
 def test_cross_workspace_decision_and_copy_404():

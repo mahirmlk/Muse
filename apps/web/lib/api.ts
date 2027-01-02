@@ -39,10 +39,26 @@ export function buildQuery(params: Record<string, string | number | undefined | 
   return query ? `?${query}` : '';
 }
 
+// Job statuses come from the worker outbox (pending|claimed|done|failed).
+// The Zendesk panel previously polled for 'succeeded', which the API never
+// returns, so a finished sync always looked still-queued.
+export function isJobDone(status: string): boolean {
+  return status === 'done' || status === 'succeeded';
+}
+
+export function isJobFailed(status: string): boolean {
+  return status === 'failed' || status === 'cancelled';
+}
+
 export function csrfToken(): string {
   if (typeof document === 'undefined') return '';
   const match = document.cookie.match(/(?:^|;\s*)muse_csrf=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : '';
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1]; // malformed %-escapes: use the raw cookie value
+  }
 }
 
 async function parseBody(response: Response): Promise<unknown> {

@@ -194,3 +194,180 @@ def test_inbox_filters_search_and_last_sync():
     assert shipping["last_sync_at"]
     searched = client.get("/api/v1/tickets?q=postage").json()
     assert [i["external_id"] for i in searched["items"]] == ["f-2"]
+
+
+def test_article_group_grants_on_create_publish_retire_and_serialize():
+    client, _ = _operator(groups=["support"])
+    owner = make_user(unique_email("own"), "ws-a", "owner")
+    owner_client = login_client(owner.email)
+
+    # Non-owner cannot create an article for a group they do not hold.
+    foreign = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "billing-policy",
+            "title": "Billing",
+            "body": "# Billing\n\nBilling adjustments take three days.",
+            "group_ids": ["billing"],
+        },
+        headers=csrf_headers(client),
+    )
+    assert foreign.status_code == 403
+
+    # Owner creates + publishes the billing article; support operator
+    # cannot see it, publish over it, or retire it.
+    created = owner_client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "billing-policy",
+            "title": "Billing",
+            "body": "# Billing\n\nBilling adjustments take three days.",
+            "group_ids": ["billing"],
+        },
+        headers=csrf_headers(owner_client),
+    )
+    assert created.status_code == 201, created.text
+    article = created.json()
+    assert client.get(f"/api/v1/articles/{article['id']}").status_code == 404
+    published = owner_client.post(
+        f"/api/v1/articles/{article['id']}/publish",
+        json={"version_id": article["versions"][0]["id"]},
+        headers={**csrf_headers(owner_client), "If-Match": str(article["revision"])},
+    )
+    assert published.status_code == 200, published.text
+    retire = client.post(
+        f"/api/v1/articles/{article['id']}/retire",
+        json={},
+        headers={**csrf_headers(client), "If-Match": str(published.json()["revision"])},
+    )
+    assert retire.status_code == 403
+
+    # A billing draft version on a support-published article must not leak
+    # into the support operator's serialised view.
+    support_article = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "shipping-window",
+            "title": "Shipping",
+            "body": "# Shipping\n\nStandard dispatch takes two business days.",
+            "group_ids": ["support"],
+        },
+        headers=csrf_headers(client),
+    ).json()
+    client.post(
+        f"/api/v1/articles/{support_article['id']}/publish",
+        json={"version_id": support_article["versions"][0]["id"]},
+        headers={**csrf_headers(client), "If-Match": str(support_article["revision"])},
+    )
+    owner_client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "shipping-window",
+            "title": "Shipping",
+            "body": "# Shipping\n\nSecret billing-only wording.",
+            "group_ids": ["billing"],
+        },
+        headers=csrf_headers(owner_client),
+    )
+    view = client.get(f"/api/v1/articles/{support_article['id']}")
+    assert view.status_code == 200, view.text
+    assert len(view.json()["versions"]) == 1
+    assert "Secret billing-only" not in view.text
+
+
+def test_retire_requires_if_match():
+    client, _ = _operator()
+    created = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "retire-guard",
+            "title": "Retire guard",
+            "body": "# Policy\n\nStandard dispatch takes two business days.",
+            "group_ids": ["support"],
+        },
+        headers=csrf_headers(client),
+    ).json()
+    client.post(
+        f"/api/v1/articles/{created['id']}/publish",
+        json={"version_id": created["versions"][0]["id"]},
+        headers={**csrf_headers(client), "If-Match": str(created["revision"])},
+    )
+    bare = client.post(
+        f"/api/v1/articles/{created['id']}/retire",
+        json={},
+        headers=csrf_headers(client),
+    )
+    assert bare.status_code == 428
+    assert bare.json()["code"] == "if_match_required"
+
+
+def test_article_inverted_validity_window_rejected():
+    client, _ = _operator()
+    resp = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "bad-window",
+            "title": "Bad window",
+            "body": "# Policy\n\nSome policy text.",
+            "group_ids": ["support"],
+            "valid_from": "2030-01-01T00:00:00Z",
+            "valid_to": "2020-01-01T00:00:00Z",
+        },
+        headers=csrf_headers(client),
+    )
+    assert resp.status_code == 422
+
+
+def test_import_older_revision_does_not_roll_back_current():
+    client, _ = _operator()
+    client.post(
+        "/api/v1/tickets/import",
+        json={"tickets": [_ticket("ext-gap", revision=1, body="First body")]},
+        headers=csrf_headers(client),
+    )
+    client.post(
+        "/api/v1/tickets/import",
+        json={"tickets": [_ticket("ext-gap", revision=3, body="Third body")]},
+        headers=csrf_headers(client),
+    )
+    late = client.post(
+        "/api/v1/tickets/import",
+        json={"tickets": [_ticket("ext-gap", revision=2, body="Second body")]},
+        headers=csrf_headers(client),
+    )
+    assert late.json()["imported"] == 1
+    detail = client.get("/api/v1/tickets").json()["items"][0]
+    ticket_id = detail["id"]
+    fetched = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    assert fetched["revision"] == 3
+    assert fetched["body"] == "Third body"
+    assert len(fetched["versions"]) == 3
+
+
+def test_import_redacts_identifiers_at_rest():
+    client, _ = _operator()
+    payload = {
+        "tickets": [
+            _ticket(
+                "ext-pii",
+                body="Contact jane@example.com about dispatch for order 1234567890123.",
+            )
+        ]
+    }
+    first = client.post("/api/v1/tickets/import", json=payload, headers=csrf_headers(client))
+    assert first.json() == {"imported": 1, "skipped": 0, "conflicts": []}
+    replay = client.post("/api/v1/tickets/import", json=payload, headers=csrf_headers(client))
+    assert replay.json()["skipped"] == 1
+    ticket_id = client.get("/api/v1/tickets").json()["items"][0]["id"]
+    detail = client.get(f"/api/v1/tickets/{ticket_id}").json()
+    assert "jane@example.com" not in (detail["body"] or "")
+    assert "[REDACTED_EMAIL]" in (detail["body"] or "")
+
+
+def test_sanitize_strips_unquoted_event_handlers():
+    from app.muse.articles import sanitize_body
+
+    cleaned = sanitize_body('<p onclick=steal()>Hi</p><img src=x onerror="boom()">')
+    assert "onclick" not in cleaned
+    assert "onerror" not in cleaned
+    assert "Hi" in cleaned

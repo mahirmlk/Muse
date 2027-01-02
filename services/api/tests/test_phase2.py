@@ -121,8 +121,11 @@ def test_lexical_retrieval_filters_expired_and_restricted():
         valid_from="2019-01-01T00:00:00Z",
         valid_to="2020-01-01T00:00:00Z",
     )
+    # Restricted-group articles are created by an owner (non-owners may
+    # only work on articles for their own groups).
+    owner = make_user(unique_email("own"), "ws-a", "owner")
     _publish(
-        client,
+        login_client(owner.email),
         "billing-dispatch",
         "# Billing\n\nDispatch billing adjustments take two business days.",
         groups=["billing"],
@@ -221,3 +224,24 @@ def test_cross_workspace_retrieval_isolation_and_viewer_denied():
         headers=csrf_headers(viewer_client),
     )
     assert denied.status_code == 403
+
+
+def test_retrieval_run_read_requires_ticket_group():
+    client, _ = _setup()
+    _publish(
+        client,
+        "shipping-window",
+        "# Shipping\n\nStandard dispatch takes two business days from payment confirmation.",
+    )
+    _drain_index_jobs()
+    ticket_id = _import_and_get_ticket(client)
+    run = client.post(
+        f"/api/v1/tickets/{ticket_id}/retrieval",
+        json={"mode": "lexical"},
+        headers=csrf_headers(client),
+    )
+    assert run.status_code == 200, run.text
+    outsider = make_user(unique_email("billing"), "ws-a", "operator", groups=["billing"])
+    outsider_client = login_client(outsider.email)
+    assert outsider_client.get(f"/api/v1/retrieval-runs/{run.json()['id']}").status_code == 404
+    assert client.get(f"/api/v1/retrieval-runs/{run.json()['id']}").status_code == 200

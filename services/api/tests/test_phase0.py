@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+
 from app.config import Settings
 from app.db import SessionLocal
 from app.models import JobOutbox, MagicLink
@@ -202,6 +204,157 @@ def test_api_key_wiring_without_network():
         daily_model_budget_usd="5",
     )
     assert funded.paid_ai_enabled is True
+
+
+def test_csrf_required_without_origin_header(client):
+    # Origin-stripped requests must fail closed: a mutation carrying the
+    # session cookie but no CSRF token is rejected even with no Origin.
+    user_a = _two_workspaces_with_users()
+    c = login_client(user_a.email)
+    ws_a = workspace_id("ws-a")
+    bare = c.post(f"/api/v1/workspaces/{ws_a}/select", json={})
+    assert bare.status_code == 403
+    assert bare.json()["code"] == "csrf_failed"
+    # Non-browser clients can still mutate by presenting the token itself.
+    token_only = c.post(
+        f"/api/v1/workspaces/{ws_a}/select",
+        json={},
+        headers={"X-CSRF-Token": c.cookies.get("muse_csrf", "")},
+    )
+    assert token_only.status_code == 200
+    # A foreign Origin is rejected before the token is even considered.
+    foreign = c.post(
+        f"/api/v1/workspaces/{ws_a}/select",
+        json={},
+        headers={**csrf_headers(c), "Origin": "https://evil.example"},
+    )
+    assert foreign.status_code == 403
+    assert foreign.json()["code"] == "origin_rejected"
+
+
+def test_magic_link_throttled_after_failures(client):
+    make_workspace("ws-a")
+    user = make_user(unique_email("magic-throttle"), "ws-a", "owner")
+    raw = new_token()
+    with SessionLocal() as db:
+        db.add(
+            MagicLink(
+                user_id=user.id,
+                workspace_id=workspace_id("ws-a"),
+                token_hash=token_hash(raw),
+                expires_at=datetime.now(UTC) + timedelta(minutes=15),
+            )
+        )
+        db.commit()
+    for _ in range(5):
+        bad = client.post("/api/v1/auth/magic", json={"token": "wrong-token-value"})
+        assert bad.status_code == 401
+    throttled = client.post("/api/v1/auth/magic", json={"token": raw})
+    assert throttled.status_code == 429
+    assert throttled.json()["code"] == "rate_limited"
+
+
+def test_request_id_header_is_sanitised(client):
+    good = client.get("/health/live", headers={"x-request-id": "req-123_abc.test"})
+    assert good.headers["x-request-id"] == "req-123_abc.test"
+    bad = client.get("/health/live", headers={"x-request-id": "bad id with spaces!"})
+    assert bad.headers["x-request-id"] != "bad id with spaces!"
+    assert bad.headers["x-request-id"]
+
+
+def test_login_unknown_email_same_error(client):
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@example.test", "password": "Whatever!123"},
+    )
+    assert resp.status_code == 401
+    assert resp.json()["code"] == "invalid_credentials"
+
+
+def test_logout_clears_cookies_and_revokes():
+    make_workspace("ws-a")
+    user = make_user(unique_email("out"), "ws-a", "operator")
+    c = login_client(user.email)
+    resp = c.post("/api/v1/auth/logout", headers=csrf_headers(c))
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "signed_out"
+    combined = "; ".join(resp.headers.get_list("set-cookie"))
+    assert "muse_session=" in combined
+    assert "Max-Age=0" in combined or "Expires=" in combined
+    assert c.get("/api/v1/auth/me").status_code == 401
+
+
+def test_select_dangling_membership_workspace_404():
+    make_workspace("ws-a")
+    user = make_user(unique_email("dangle"), "ws-a", "operator")
+    from app.models import Membership
+
+    with SessionLocal() as db:
+        db.add(Membership(workspace_id="missing-ws-id", user_id=user.id, role="operator"))
+        db.commit()
+    c = login_client(user.email)
+    resp = c.post("/api/v1/workspaces/missing-ws-id/select", headers=csrf_headers(c), json={})
+    assert resp.status_code == 404, resp.text
+
+
+def test_settings_reject_out_of_range_numbers():
+    bad = [
+        {"session_ttl_minutes": 0},
+        {"session_ttl_minutes": -5},
+        {"http_timeout_seconds": 0},
+        {"max_job_attempts": 0},
+        {"retrieval_top_k": 0},
+        {"knowledge_max_mb": 0},
+        {"daily_model_budget_usd": "-1"},
+        {"max_output_tokens": 0},
+        {"embedding_dimensions": 0},
+    ]
+    for kwargs in bad:
+        try:
+            Settings(_env_file=None, app_env="local", **kwargs)
+        except Exception:
+            continue
+        raise AssertionError(f"Settings accepted out-of-range {kwargs}")
+    ok = Settings(_env_file=None, app_env="local", session_ttl_minutes=480)
+    assert ok.session_ttl_minutes == 480
+
+
+def test_session_last_seen_write_is_throttled():
+    from app.models import Session as DbSession
+
+    make_workspace("ws-a")
+    user = make_user(unique_email("seen"), "ws-a", "operator")
+    c = login_client(user.email)
+    token = c.cookies.get("muse_session")
+    assert token
+
+    def _last_seen():
+        with SessionLocal() as db:
+            row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+            assert row is not None
+            return row.last_seen_at
+
+    with SessionLocal() as db:
+        row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+        assert row is not None
+        recent = datetime.now(UTC) - timedelta(seconds=30)
+        row.last_seen_at = recent
+        db.commit()
+    assert c.get("/api/v1/auth/me").status_code == 200
+    stored = _last_seen()
+    stored_aw = stored if stored.tzinfo else stored.replace(tzinfo=UTC)
+    assert abs((stored_aw - recent).total_seconds()) < 2
+
+    with SessionLocal() as db:
+        row = db.scalar(select(DbSession).where(DbSession.token_hash == token_hash(token)))
+        assert row is not None
+        stale = datetime.now(UTC) - timedelta(seconds=120)
+        row.last_seen_at = stale
+        db.commit()
+    assert c.get("/api/v1/auth/me").status_code == 200
+    stored = _last_seen()
+    stored_aw = stored if stored.tzinfo else stored.replace(tzinfo=UTC)
+    assert stored_aw > stale + timedelta(seconds=60)
 
 
 def test_fixture_mode_blocks_vendor_network():

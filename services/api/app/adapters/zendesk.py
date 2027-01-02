@@ -60,7 +60,9 @@ def map_ticket(raw: dict) -> dict | None:
     if not raw.get("id") or not body:
         return None
     subject = redact(str(raw.get("subject") or ""))
-    body = redact(body)
+    # TicketIn caps body_redacted at 200k chars; an oversized provider
+    # ticket previously failed validation and wedged the sync job forever.
+    body = redact(body)[:200_000]
     received = _parse_dt(raw.get("updated_at")) or _parse_dt(raw.get("created_at"))
     revision = int(received.timestamp()) if received else 1
     priority = str(raw.get("priority") or "normal").lower()

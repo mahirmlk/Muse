@@ -16,10 +16,12 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -130,6 +132,18 @@ class JobOutbox(Base):
     """
 
     __tablename__ = "job_outbox"
+    # Non-empty idempotency keys are unique in the database, not just by
+    # select-then-insert in enqueue(): two concurrent writers cannot both
+    # create the same logical job. Empty keys stay exempt (partial index).
+    __table_args__ = (
+        Index(
+            "uq_job_idempotency_key",
+            "idempotency_key",
+            unique=True,
+            sqlite_where=text("idempotency_key != ''"),
+            postgresql_where=text("idempotency_key != ''"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     workspace_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)

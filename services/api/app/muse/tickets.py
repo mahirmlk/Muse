@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -16,6 +17,7 @@ from app.deps import ApiError, WorkspaceCtx, csrf_protect, require_workspace
 from app.models import Ticket, TicketVersion
 from app.muse import audit
 from app.muse.pagination import paginate
+from app.muse.redact import redact
 
 router = APIRouter(prefix="/api/v1/tickets", tags=["tickets"])
 
@@ -67,11 +69,34 @@ def _payload_dict(item: TicketIn) -> dict:
 
 
 def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dict:
+    try:
+        return _import_tickets_inner(db, ctx, items)
+    except IntegrityError:
+        # A concurrent import won the ticket/version insert. The batch is
+        # idempotent by design, so roll back and ask the caller to retry
+        # instead of surfacing a 500.
+        db.rollback()
+        raise ApiError(
+            409, "conflict", "Ticket import raced a concurrent import; retry the batch."
+        ) from None
+
+
+def _import_tickets_inner(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dict:
     """Deduplicate by (workspace, external ID, revision); revisions immutable."""
     imported = skipped = 0
     conflicts: list[str] = []
     for item in items:
-        checksum = _checksum(_payload_dict(item))
+        # Redact at rest, centrally: the body_redacted column must actually
+        # be redacted no matter which caller imported it (API, Zendesk
+        # sync, seeder, evals). Generation-time redaction remains as a
+        # second layer. Checksums cover the redacted payload, so replays
+        # of the same raw ticket still deduplicate.
+        subject = redact(item.subject)
+        body = redact(item.body_redacted)
+        payload = _payload_dict(item)
+        payload["subject"] = subject
+        payload["body_redacted"] = body
+        checksum = _checksum(payload)
         ticket = db.scalar(
             select(Ticket).where(
                 Ticket.workspace_id == ctx.workspace_id,
@@ -104,8 +129,8 @@ def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dic
             workspace_id=ctx.workspace_id,
             ticket_id=ticket.id,
             revision=item.revision,
-            subject=item.subject,
-            body_redacted=item.body_redacted,
+            subject=subject,
+            body_redacted=body,
             locale=item.locale,
             group_ids=list(item.group_ids),
             requester_ref=item.requester_ref,
@@ -114,12 +139,16 @@ def import_tickets(db: Session, ctx: WorkspaceCtx, items: list[TicketIn]) -> dic
         )
         db.add(version)
         db.flush()
-        ticket.current_version_id = version.id
-        ticket.revision = item.revision
-        ticket.topic = item.topic or ticket.topic
-        ticket.urgency = item.urgency or ticket.urgency
-        ticket.locale = item.locale or ticket.locale
-        ticket.review_status = "new"
+        # Only a newer revision becomes current. Filling an older gap
+        # (e.g. rev2 arriving after rev3) stores history without rolling
+        # the ticket back or resurrecting its review status.
+        if item.revision >= ticket.revision:
+            ticket.current_version_id = version.id
+            ticket.revision = item.revision
+            ticket.topic = item.topic or ticket.topic
+            ticket.urgency = item.urgency or ticket.urgency
+            ticket.locale = item.locale or ticket.locale
+            ticket.review_status = "new"
         imported += 1
     audit.record(
         db,
@@ -147,9 +176,15 @@ def _current_version(db: Session, ticket: Ticket) -> TicketVersion | None:
 
 
 def serialize_ticket(
-    db: Session, ticket: Ticket, ctx: WorkspaceCtx, *, full_body: bool
+    db: Session,
+    ticket: Ticket,
+    ctx: WorkspaceCtx,
+    *,
+    full_body: bool,
+    version: TicketVersion | None = None,
 ) -> dict | None:
-    version = _current_version(db, ticket)
+    if version is None:
+        version = _current_version(db, ticket)
     if version is None:
         return None
     if not ctx.can_access_groups(list(version.group_ids or [])):
@@ -214,27 +249,29 @@ def list_route(
     db: Session = Depends(get_db),
     ctx: WorkspaceCtx = Depends(require_workspace),
 ) -> dict:
-    stmt = select(Ticket).where(Ticket.workspace_id == ctx.workspace_id)
+    # Join current versions in SQL: one query for the page instead of a
+    # version lookup (twice) per ticket.
+    stmt = (
+        select(Ticket, TicketVersion)
+        .join(TicketVersion, TicketVersion.id == Ticket.current_version_id)
+        .where(Ticket.workspace_id == ctx.workspace_id)
+    )
     if topic:
         stmt = stmt.where(Ticket.topic == topic)
     if urgency:
         stmt = stmt.where(Ticket.urgency == urgency)
     if status:
         stmt = stmt.where(Ticket.review_status == status)
-    tickets = db.scalars(stmt.order_by(Ticket.updated_at.desc())).all()
-    # Join current versions for search + group filtering (pilot scale).
+    rows = db.execute(stmt.order_by(Ticket.updated_at.desc())).all()
     items: list[dict] = []
-    for ticket in tickets:
-        version = _current_version(db, ticket)
-        if version is None:
-            continue
+    for ticket, version in rows:
         if (
             q
             and q.lower() not in version.subject.lower()
             and q.lower() not in version.body_redacted.lower()
         ):
             continue
-        serialized = serialize_ticket(db, ticket, ctx, full_body=False)
+        serialized = serialize_ticket(db, ticket, ctx, full_body=False, version=version)
         if serialized is None:
             continue
         items.append(serialized)
@@ -259,7 +296,7 @@ def get_route(
 ) -> dict:
     ticket, version = _get_visible_ticket(db, ctx, ticket_id)
     # Viewers read authorised summaries only: preview, never full text.
-    payload = serialize_ticket(db, ticket, ctx, full_body=(ctx.role != "viewer"))
+    payload = serialize_ticket(db, ticket, ctx, full_body=(ctx.role != "viewer"), version=version)
     assert payload is not None
     versions = db.scalars(
         select(TicketVersion)

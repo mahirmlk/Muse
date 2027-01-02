@@ -17,6 +17,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.llm import (
@@ -82,10 +83,13 @@ def validate_output(
             return ("invalid_citation", f"Unknown citation: {unknown[0]}")
         cited_text = " ".join(evidence_by_anchor[cid] for cid in claim.chunk_ids)
         claim_tokens = _content_tokens(claim.text)
-        if claim_tokens:
-            overlap = len(claim_tokens & _content_tokens(cited_text)) / len(claim_tokens)
-            if overlap < 0.3:
-                return ("unsupported_claim", "Claim wording is not supported by cited passages.")
+        if not claim_tokens:
+            # A claim with no content tokens (e.g. "OK.") previously
+            # skipped the overlap check entirely and passed unsupported.
+            return ("unsupported_claim", "Claim has no verifiable content to support.")
+        overlap = len(claim_tokens & _content_tokens(cited_text)) / len(claim_tokens)
+        if overlap < 0.3:
+            return ("unsupported_claim", "Claim wording is not supported by cited passages.")
     return None
 
 
@@ -458,7 +462,18 @@ def create_draft_request(
         created_by=ctx.user.id,
     )
     db.add(draft)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Lost a same-key race: the winning request's draft is the replay.
+        db.rollback()
+        bind_context(db, workspace_id=ctx.workspace_id, user_id=ctx.user.id)
+        existing = db.scalar(select(Draft).where(Draft.generation_key == generation_key))
+        if existing is not None and existing.ticket_version_id == version.id:
+            return existing, None, False
+        raise ApiError(
+            409, "conflict", "Idempotency-Key was already used for a different ticket revision."
+        ) from None
     ticket.review_status = "generating"
     from app.jobs.worker import enqueue
 
@@ -516,4 +531,7 @@ def get_route(
     draft = db.get(Draft, draft_id)
     if draft is None or draft.workspace_id != ctx.workspace_id:
         raise ApiError(404, "not_found", "Record not found.")
+    # Same group boundary as ticket reads: workspace membership alone does
+    # not expose another support group's drafts or evidence.
+    _get_visible_ticket(db, ctx, draft.ticket_id)
     return serialize_draft(db, draft)
