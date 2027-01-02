@@ -8,13 +8,14 @@ the losing transaction would hit) and assert the API-level outcome.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
-from app.jobs.worker import run_once
-from app.models import Article, Draft, Ticket, Workspace
+from app.jobs.worker import _claim_one, enqueue, run_once
+from app.models import Article, Draft, JobOutbox, Ticket, Workspace
 from tests.conftest import (
     csrf_headers,
     login_client,
@@ -148,3 +149,32 @@ def test_draft_generation_key_race_is_409_then_retryable(monkeypatch):
     with SessionLocal() as db:
         while run_once(db):
             pass
+
+
+def test_worker_claims_are_exclusive_and_reclaim_expired():
+    with SessionLocal() as db:
+        first = enqueue(db, "fixture.ping", {}, workspace_id="ws-x", idempotency_key="claim-1")
+        second = enqueue(db, "fixture.ping", {}, workspace_id="ws-x", idempotency_key="claim-2")
+        db.commit()
+        first_id, second_id = first.id, second.id
+
+    with SessionLocal() as db_a, SessionLocal() as db_b:
+        claimed_a = _claim_one(db_a)
+        claimed_b = _claim_one(db_b)
+        assert claimed_a is not None and claimed_a.id == first_id
+        assert claimed_a.attempts == 1
+        assert claimed_b is not None and claimed_b.id == second_id
+        # Both claimed: nothing else is due for a third worker.
+        with SessionLocal() as db_c:
+            assert _claim_one(db_c) is None
+
+    # An expired lease is reclaimable exactly once more.
+    with SessionLocal() as db:
+        job = db.get(JobOutbox, first_id)
+        assert job is not None
+        job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        db.commit()
+    with SessionLocal() as db:
+        reclaimed = _claim_one(db)
+        assert reclaimed is not None and reclaimed.id == first_id
+        assert reclaimed.attempts == 2

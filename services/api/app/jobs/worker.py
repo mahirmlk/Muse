@@ -13,8 +13,10 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -74,29 +76,43 @@ def enqueue(
 
 
 def _claim_one(db: Session) -> JobOutbox | None:
-    bind_system_context(db)
-    now = datetime.now(UTC)
-    stmt = (
-        select(JobOutbox)
-        .where(
-            or_(
-                JobOutbox.status == "pending",
-                (JobOutbox.status == "claimed") & (JobOutbox.lease_expires_at < now),
-            ),
-            JobOutbox.available_at <= now,
+    # Select-then-update in Python raced two workers onto the same job.
+    # Claim with one conditional UPDATE instead: exactly one transaction
+    # moves a due row pending/expired-claimed -> claimed, and rowcount
+    # tells the loser to pick the next due job.
+    for _ in range(5):
+        bind_system_context(db)
+        now = datetime.now(UTC)
+        due = or_(
+            JobOutbox.status == "pending",
+            (JobOutbox.status == "claimed") & (JobOutbox.lease_expires_at < now),
         )
-        .order_by(JobOutbox.created_at)
-        .limit(1)
-    )
-    job = db.scalar(stmt)
-    if job is None:
-        return None
-    job.status = "claimed"
-    job.lease_expires_at = now + LEASE
-    job.attempts += 1
-    db.add(JobAttempt(job_id=job.id, result="running"))
-    db.commit()
-    return job
+        job_id = db.scalar(
+            select(JobOutbox.id)
+            .where(due, JobOutbox.available_at <= now)
+            .order_by(JobOutbox.created_at)
+            .limit(1)
+        )
+        if job_id is None:
+            db.rollback()
+            return None
+        executed = db.execute(
+            update(JobOutbox)
+            .where(JobOutbox.id == job_id, due, JobOutbox.available_at <= now)
+            .values(
+                status="claimed",
+                lease_expires_at=now + LEASE,
+                attempts=JobOutbox.attempts + 1,
+            )
+        )
+        result = cast(CursorResult[Any], executed)
+        if result.rowcount == 1:
+            db.add(JobAttempt(job_id=job_id, result="running"))
+            db.commit()
+            db.expire_all()
+            return db.get(JobOutbox, job_id)
+        db.rollback()
+    return None
 
 
 def run_once(db: Session) -> bool:
