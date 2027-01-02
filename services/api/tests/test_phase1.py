@@ -299,3 +299,29 @@ def test_retire_requires_if_match():
     )
     assert bare.status_code == 428
     assert bare.json()["code"] == "if_match_required"
+
+
+def test_article_inverted_validity_window_rejected():
+    client, _ = _operator()
+    resp = client.post(
+        "/api/v1/articles",
+        json={
+            "source_id": "bad-window",
+            "title": "Bad window",
+            "body": "# Policy\n\nSome policy text.",
+            "group_ids": ["support"],
+            "valid_from": "2030-01-01T00:00:00Z",
+            "valid_to": "2020-01-01T00:00:00Z",
+        },
+        headers=csrf_headers(client),
+    )
+    assert resp.status_code == 422
+
+
+def test_sanitize_strips_unquoted_event_handlers():
+    from app.muse.articles import sanitize_body
+
+    cleaned = sanitize_body('<p onclick=steal()>Hi</p><img src=x onerror="boom()">')
+    assert "onclick" not in cleaned
+    assert "onerror" not in cleaned
+    assert "Hi" in cleaned

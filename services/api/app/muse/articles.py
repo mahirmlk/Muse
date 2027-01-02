@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,9 @@ def checksum_text(text: str) -> str:
 def sanitize_body(text: str) -> str:
     """Strip active content; embedded instructions stay inert data later."""
     cleaned = _SCRIPT_RE.sub("", text)
-    cleaned = re.sub(r"\son\w+\s*=\s*(\"[^\"]*\"|'[^']*')", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\son\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE
+    )
     cleaned = re.sub(r"javascript\s*:", "", cleaned, flags=re.IGNORECASE)
     return cleaned.strip()
 
@@ -48,6 +50,16 @@ class ArticleIn(BaseModel):
     group_ids: list[str] = Field(default_factory=list, max_length=20)
     valid_from: datetime | None = None
     valid_to: datetime | None = None
+
+    @model_validator(mode="after")
+    def _valid_window(self) -> ArticleIn:
+        if (
+            self.valid_from is not None
+            and self.valid_to is not None
+            and _aware(self.valid_to) <= _aware(self.valid_from)  # type: ignore[operator]
+        ):
+            raise ValueError("valid_to must be after valid_from")
+        return self
 
 
 class PublishIn(BaseModel):
