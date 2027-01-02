@@ -17,6 +17,7 @@ from typing import Any, cast
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -71,7 +72,17 @@ def enqueue(
         idempotency_key=idempotency_key,
     )
     db.add(job)
-    db.flush()
+    try:
+        # Savepoint: on a lost race roll back only this insert, never the
+        # caller's domain transaction (outbox atomicity).
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError:
+        db.expunge(job)
+        existing = db.scalar(select(JobOutbox).where(JobOutbox.idempotency_key == idempotency_key))
+        if existing is not None:
+            return existing
+        raise
     return job
 
 

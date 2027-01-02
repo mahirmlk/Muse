@@ -178,3 +178,29 @@ def test_worker_claims_are_exclusive_and_reclaim_expired():
         reclaimed = _claim_one(db)
         assert reclaimed is not None and reclaimed.id == first_id
         assert reclaimed.attempts == 2
+
+
+def test_job_idempotency_key_unique_index_enforced():
+    with SessionLocal() as db:
+        winner = enqueue(db, "fixture.ping", {}, idempotency_key="dup-key")
+        db.commit()
+        winner_id = winner.id
+    # Sequential duplicate returns the winner instead of inserting.
+    with SessionLocal() as db:
+        again = enqueue(db, "fixture.ping", {}, idempotency_key="dup-key")
+        db.commit()
+        assert again.id == winner_id
+    # The database itself rejects a second row with the same key.
+    with SessionLocal() as db:
+        db.add(JobOutbox(kind="fixture.ping", payload={}, idempotency_key="dup-key"))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+        else:
+            raise AssertionError("unique index accepted a duplicate idempotency key")
+    # Empty keys are exempt from the partial index.
+    with SessionLocal() as db:
+        enqueue(db, "fixture.ping", {})
+        enqueue(db, "fixture.ping", {})
+        db.commit()
