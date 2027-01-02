@@ -118,6 +118,17 @@ frontend fully wired to real APIs (no mock data). Details and blockers in
 - [x] Docker rehearsal on fresh Postgres to `0008`: operator smoke passes in fixture mode (article → index → ticket → hybrid retrieval → draft → approve → copy); Playwright journeys pass with staging accounts; backend gate green (53 tests).
 - [ ] Hosted Neon migration + sandbox paid proof. Staging branch created via Neon CLI and its DSNs are in `.env`; blocked on two operator actions: this network's router DNS returns NXDOMAIN for Neon compute hosts (set a public resolver on the adapter or use a hotspot), and the OpenAI account reports `credit_balance_exhausted` (add credits). Commands are ready in [Staging.md](Staging.md).
 
+## Codebase audit hardening (2027-01)
+
+Branch `fix/codebase-audit-hardening` (from `main`), kept after merge. Full record in [Audit.md](Audit.md).
+
+- [x] Security-audit pass (advisor-sized inline unit review + Cloudflare negative check: no Workers/Agents/wrangler surface exists) with findings fixed in scoped commits: CSRF fail-closed + constant-time compares, draft/retrieval/article group-grant enforcement, login timing + magic-link throttling, request-id sanitisation, browser security headers.
+- [x] Correctness fixes: seed validity time-bomb (7 red tests restored), Zendesk panel job-status mismatch, ticket revision rollback, import-time redaction, retire If-Match, inverted validity windows, content-free claim bypass, cookie clearing on logout, dangling-workspace 500, bounded numeric settings.
+- [x] Concurrency: atomic worker claim (conditional UPDATE), job idempotency partial-unique index + migration 0009 (SQLite and Postgres 0008<->0009 verified), uniqueness races as 409/replay.
+- [x] Performance: ticket-list SQL join, grouped article chunk counts + version prefetch, throttled `last_seen` writes, debounced inbox search.
+- [x] Gates: backend 77 passed (ruff/mypy/format clean), web lint/tsc/vitest 4/build clean, Playwright 2 journeys + phone-viewport check pass on host processes. Compose e2e still blocked by the Neon DNS issue above (pre-existing).
+- [ ] Deferred: OSV dependency check (needs approval to send package versions), paid-path budget race (needs PG advisory lock), evaluations-to-job refactor. Details in Audit.md.
+
 ## Continue with Codex
 
 > Re-read the product documents and inspect the current implementation. Take the next incomplete phase. Reproduce one failure first, implement the smallest end-to-end change, then run its acceptance checks. Update this plan with the evidence, commands and unverified items. Stop at the review boundary.
